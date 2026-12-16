@@ -351,7 +351,10 @@ export async function POST(request: Request) {
         tool_choice: "auto",
         max_tokens: 4000,
       };
-      if (provider.reasoning) payload.reasoning_effort = "high";
+      if (provider.reasoning) {
+        payload.reasoning_effort = "high";
+        payload.reasoning_format = "hidden";
+      }
       const response = await fetch(provider.url, {
         method: "POST",
         headers: {
