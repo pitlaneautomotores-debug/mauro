@@ -74,7 +74,7 @@ export async function GET() {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "No autenticado." }, { status: 401 });
 
-  let { data: thread, error } = await supabase
+  const { data: existingThread, error } = await supabase
     .from("conversation_threads")
     .select("id,title")
     .eq("user_id", user.id)
@@ -84,6 +84,7 @@ export async function GET() {
     .maybeSingle();
 
   if (error) return NextResponse.json({ error: "No se pudo abrir la conversación." }, { status: 500 });
+  let thread = existingThread;
   if (!thread) {
     const created = await supabase.from("conversation_threads")
       .insert({ user_id: user.id, title: "Dirección estratégica", status: "open" })
