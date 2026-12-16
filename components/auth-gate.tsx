@@ -19,8 +19,8 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
     });
     const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
       if (!active) return;
-      setUnlocked(Boolean(session));
-      if (event === "PASSWORD_RECOVERY") setMode("update");
+      if (event === "PASSWORD_RECOVERY") { setMode("update"); setUnlocked(false); }
+      else setUnlocked(Boolean(session));
     });
     return () => { active = false; listener.subscription.unsubscribe(); };
   }, []);
