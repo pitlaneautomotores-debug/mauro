@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import { BellRing, CheckCircle2, Clock3, Moon, ShieldCheck } from "lucide-react";
 import { supabase } from "@/lib/supabase-browser";
 
-type Schedule = { id: string; enabled: boolean; wake_time: string; repeat_interval_minutes: number; repeat_count: number; last_confirmed_date: string | null };
 const TIMEZONE = "America/Argentina/Tucuman";
 function localDate() {
   const p = new Intl.DateTimeFormat("en-CA", { timeZone: TIMEZONE, year:"numeric", month:"2-digit", day:"2-digit" }).formatToParts(new Date());
