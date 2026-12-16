@@ -83,6 +83,34 @@ async function loadSnapshot(supabase: Awaited<ReturnType<typeof getSupabase>>, u
   return { local_datetime:localNow, local_date:today, timezone, profile:profile.data??null, projects:projects.data??[], goals:goals.data??[], active_tasks:tasks.data??[], upcoming_task_occurrences:occurrences.data??[], durable_memory:memories.data??[], recent_financial_entries:finances.data??[], recent_daily_reviews:reviews.data??[], wakeup_and_focus_schedule:wakeup.data??null, upcoming_calendar_events:events.data??[] };
 }
 
+async function ensureInitialContext(supabase: Awaited<ReturnType<typeof getSupabase>>, userId: string) {
+  await supabase.from("profiles").upsert({user_id:userId,display_name:"Mauro",timezone:"America/Argentina/Tucuman"},{onConflict:"user_id",ignoreDuplicates:true});
+  const {data:existingProjects}=await supabase.from("projects").select("id,name").eq("user_id",userId);
+  const names=new Set((existingProjects??[]).map(p=>p.name.toLowerCase()));
+  const projects=[
+    {name:"Pitlane",description:"Marca automotriz del norte argentino. Intermediación y consignación de vehículos, con foco inicial en Yerba Buena y Tucumán.",status:"active",priority:"critical",objective:"Captar vehículos, publicar inventario, convertir consultas en operaciones y generar caja real."},
+    {name:"Mauro Personal OS",description:"Sistema central de dirección personal, planificación, memoria, aprendizaje y ejecución.",status:"active",priority:"high",objective:"Construir un tutor estratégico que organice el tiempo y convierta objetivos en ejecución verificable."},
+    {name:"Tienda online",description:"Proyecto en evaluación: validar demanda, proveedores, costos y margen antes de comprometer capital.",status:"evaluating",priority:"low",objective:"Validar un modelo rentable con inversión inicial controlada."}
+  ];
+  for(const p of projects) if(!names.has(p.name.toLowerCase())) await supabase.from("projects").insert({user_id:userId,...p});
+  const {data:goal}=await supabase.from("goals").select("id").eq("user_id",userId).ilike("title","Ingresos propios de USD 3.000 mensuales").limit(1).maybeSingle();
+  if(!goal) await supabase.from("goals").insert({user_id:userId,title:"Ingresos propios de USD 3.000 mensuales",description:"Objetivo económico de referencia; descomponer en fuentes de ingreso, márgenes, volumen y acciones controlables, sin garantizar resultados.",metric_name:"Ingreso mensual propio",target_value:3000,unit:"USD/mes",status:"active"});
+  const memories=[
+    ["preference",5,"Mauro prefiere español argentino, respuestas directas y concretas, sin coaching vacío. El tutor debe tener criterio propio, cuestionar con fundamento y no darle la razón automáticamente."],
+    ["preference",5,"El tutor debe organizar agenda, descanso, tareas, objetivos, proyectos y revisiones. Las tareas deben ser autosuficientes e incluir acción exacta, objetivo, resultado esperado y datos necesarios. Mauro conserva las decisiones importantes y ejecuta el trabajo que requiere su intervención."],
+    ["fact",5,"Pitlane es la prioridad comercial principal. La aspiración es ser una marca automotriz del norte argentino, no una agencia tucumana genérica. Posicionamiento premium y foco inicial en Yerba Buena y Tucumán."],
+    ["fact",5,"Inventario inicial conocido de Pitlane: Ford Ranger XL 4x4 2020 manual, 125.000 km, neto pretendido por el propietario ARS 30.000.000; último estado conocido En evaluación. Verificar antes de asumir que sigue disponible."],
+    ["constraint",5,"Situación financiera registrada al 15/12/2026: Mauro informó ARS 0 de caja disponible. Es un dato histórico y debe confirmarse antes de decisiones financieras actuales."],
+    ["goal",5,"Objetivo económico explícito: construir ingresos propios de USD 3.000 mensuales. Traducirlo en métricas, fuentes de ingreso y acciones controlables; nunca garantizarlo ni repetirlo como latiguillo."],
+    ["fact",4,"Mauro quiere aprovechar IA, automatizaciones y conectores para ahorrar tiempo. El tutor debe separar lo que puede ejecutar con herramientas, lo que debe hacer Mauro y las decisiones que requieren su aprobación."],
+    ["fact",4,"Se prevé conectar webhooks de Google Sheets para el archivo madre de Pitlane y fuentes de otros proyectos, con cada fuente identificada y permisos separados."]
+  ];
+  for(const [memory_type,importance,content] of memories){
+    const {data:found}=await supabase.from("agent_memory").select("id").eq("user_id",userId).eq("content",content).limit(1).maybeSingle();
+    if(!found) await supabase.from("agent_memory").insert({user_id:userId,memory_type,importance,content,source:"initial_context"});
+  }
+}
+
 const firstMeetingMessage = [
   "Hola, Mauro. ¿Cómo estás?",
   "Bueno, finalmente nos conocemos. Ya tengo el contexto inicial de tu historia, tus proyectos, tus objetivos y la forma en la que querés trabajar.",
@@ -137,6 +165,7 @@ export async function GET() {
   const supabase = await getSupabase();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "No autenticado." }, { status: 401 });
+  await ensureInitialContext(supabase,user.id);
 
   const { data: existingThread, error } = await supabase
     .from("conversation_threads")
@@ -167,7 +196,13 @@ export async function GET() {
     .limit(100);
 
   if (messagesError) return NextResponse.json({ error: "No se pudo cargar el historial." }, { status: 500 });
-  return NextResponse.json({ thread, messages: messages ?? [] });
+  let initialMessages = messages ?? [];
+  if (initialMessages.length === 0) {
+    const welcome = await supabase.from("conversation_messages").insert({user_id:user.id,thread_id:thread.id,role:"assistant",content:firstMeetingMessage}).select("id,role,content,created_at").single();
+    if (welcome.error || !welcome.data) return NextResponse.json({error:"No se pudo preparar la presentación inicial del tutor."},{status:500});
+    initialMessages = [welcome.data];
+  }
+  return NextResponse.json({ thread, messages: initialMessages });
 }
 
 export async function POST(request: Request) {
