@@ -68,7 +68,7 @@ async function loadSnapshot(supabase: Awaited<ReturnType<typeof getSupabase>>, u
   const timezone = "America/Argentina/Tucuman";
   const localNow = new Intl.DateTimeFormat("es-AR", { timeZone: timezone, dateStyle: "full", timeStyle: "long" }).format(new Date());
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-  const [profile, projects, goals, tasks, occurrences, memories, finances, reviews, wakeup, events] = await Promise.all([
+  const [profile, projects, goals, tasks, occurrences, memories, finances, reviews, wakeup, events, briefings, decisions, wellness, learning, lifeAreas, vehicles] = await Promise.all([
     supabase.from("profiles").select("display_name,timezone,preferred_bedtime,target_wake_time,preferred_work_start,preferred_work_end,days_off").eq("user_id",userId).maybeSingle(),
     supabase.from("projects").select("id,name,description,status,priority,objective,target_date,next_review_at").eq("user_id",userId).order("priority"),
     supabase.from("goals").select("id,title,description,metric_name,target_value,current_value,unit,status,target_date,project_id").eq("user_id",userId).limit(30),
@@ -77,10 +77,35 @@ async function loadSnapshot(supabase: Awaited<ReturnType<typeof getSupabase>>, u
     supabase.from("agent_memory").select("memory_type,content,importance,updated_at,project_id").eq("user_id",userId).order("importance",{ascending:false}).order("updated_at",{ascending:false}).limit(50),
     supabase.from("financial_entries").select("entry_type,category,amount,currency,description,occurred_on").eq("user_id",userId).order("occurred_on",{ascending:false}).limit(20),
     supabase.from("daily_reviews").select("review_date,planned_summary,completed_summary,blockers,agent_assessment,tomorrow_plan").eq("user_id",userId).order("review_date",{ascending:false}).limit(10),
-    supabase.from("wakeup_schedules").select("enabled,wake_time,timezone,weekdays,repeat_interval_minutes,repeat_count,focus_enabled,focus_times").eq("user_id",userId).maybeSingle(),
+    supabase.from("wakeup_schedules").select("id,enabled,wake_time,timezone,weekdays,repeat_interval_minutes,repeat_count,last_confirmed_date,focus_enabled,focus_times,updated_at").eq("user_id",userId).maybeSingle(),
     supabase.from("calendar_events").select("id,title,description,starts_at,ends_at,event_type,project_id").eq("user_id",userId).gte("starts_at",new Date().toISOString()).order("starts_at").limit(30),
+    supabase.from("agent_briefings").select("id,category,priority,title,body,source_note,read_at,created_at,project_id").eq("user_id",userId).order("created_at",{ascending:false}).limit(20),
+    supabase.from("decisions").select("id,title,decision,rationale,decided_at,project_id").eq("user_id",userId).order("decided_at",{ascending:false}).limit(20),
+    supabase.from("wellness_logs").select("log_date,category,title,value,unit,notes").eq("user_id",userId).order("log_date",{ascending:false}).limit(30),
+    supabase.from("learning_resources").select("id,title,url,resource_type,source_name,duration_minutes,relevance,notes,status,project_id,area_id").eq("user_id",userId).order("created_at",{ascending:false}).limit(30),
+    supabase.from("life_areas").select("id,name,slug,description,sort_order").eq("user_id",userId).order("sort_order"),
+    supabase.from("vehicles").select("id,code,brand,model,version,year,km,category,price,status,description,created_at,updated_at").eq("user_id",userId).order("updated_at",{ascending:false}).limit(30),
   ]);
-  return { local_datetime:localNow, local_date:today, timezone, profile:profile.data??null, projects:projects.data??[], goals:goals.data??[], active_tasks:tasks.data??[], upcoming_task_occurrences:occurrences.data??[], durable_memory:memories.data??[], recent_financial_entries:finances.data??[], recent_daily_reviews:reviews.data??[], wakeup_and_focus_schedule:wakeup.data??null, upcoming_calendar_events:events.data??[] };
+  const sourceErrors = [
+    ["profile",profile.error],["projects",projects.error],["goals",goals.error],["tasks",tasks.error],
+    ["task_occurrences",occurrences.error],["agent_memory",memories.error],["financial_entries",finances.error],
+    ["daily_reviews",reviews.error],["wakeup_schedules",wakeup.error],["calendar_events",events.error],
+    ["agent_briefings",briefings.error],["decisions",decisions.error],["wellness_logs",wellness.error],
+    ["learning_resources",learning.error],["life_areas",lifeAreas.error],["vehicles",vehicles.error],
+  ].filter(([,error])=>error).map(([source,error])=>({source,error:(error as {message?:string}).message??"Lectura no disponible"}));
+  return {
+    local_datetime:localNow, local_date:today, timezone,
+    profile:profile.data??null, projects:projects.data??[], goals:goals.data??[],
+    active_tasks:tasks.data??[], upcoming_task_occurrences:occurrences.data??[],
+    durable_memory:memories.data??[], recent_financial_entries:finances.data??[],
+    recent_daily_reviews:reviews.data??[],
+    wakeup_and_focus_schedule:wakeup.data??null,
+    wakeup_schedule_read_status:wakeup.error?"read_error":wakeup.data?"configured":"no_row_configured",
+    upcoming_calendar_events:events.data??[], unread_agent_briefings:(briefings.data??[]).filter(item=>!item.read_at),
+    recent_decisions:decisions.data??[], recent_wellness_logs:wellness.data??[],
+    learning_library:learning.data??[], life_areas:lifeAreas.data??[], pitlane_vehicle_records:vehicles.data??[],
+    data_access_warnings:sourceErrors,
+  };
 }
 
 async function ensureInitialContext(supabase: Awaited<ReturnType<typeof getSupabase>>, userId: string) {
@@ -281,7 +306,7 @@ export async function POST(request: Request) {
 
   const modelMessages: Array<Record<string, unknown>> = [
     { role: "system", content: mentorInstructions
-      + "\n\nACUERDO OPERATIVO: Sos responsable de convertir los objetivos de Mauro en un sistema de ejecución. Organizá su día y su semana considerando descanso, compromisos, prioridades y tiempo disponible. No llenes el calendario por llenar. Diferenciá lo que podés ejecutar con herramientas, lo que debe ejecutar Mauro y las decisiones importantes que requieren su aprobación. Mauro conserva las decisiones importantes. Usá las herramientas para crear tareas concretas, bloques del calendario interno, memorias y horarios confirmados. No digas que registraste algo si la herramienta no confirmó éxito. No inventes horarios de sueño: preguntá y guardá solo los que Mauro confirme. El calendario interno todavía no está sincronizado con Google Calendar externo.\n\nCONTEXTO DINÁMICO ACTUAL:\n"
+      + "\n\nACUERDO OPERATIVO: Sos responsable de convertir los objetivos de Mauro en un sistema de ejecución. Organizá su día y su semana considerando descanso, compromisos, prioridades y tiempo disponible. No llenes el calendario por llenar. Diferenciá lo que podés ejecutar con herramientas, lo que debe ejecutar Mauro y las decisiones importantes que requieren su aprobación. Mauro conserva las decisiones importantes. Usá las herramientas para crear tareas concretas, bloques del calendario interno, memorias y horarios confirmados. No digas que registraste algo si la herramienta no confirmó éxito. No inventes horarios de sueño: preguntá y guardá solo los que Mauro confirme. El calendario interno todavía no está sincronizado con Google Calendar externo.\n\nLECTURA DEL PANEL: Tenés acceso de lectura al perfil, activación, tareas, proyectos, objetivos, agenda, memoria, finanzas, revisiones, decisiones, avisos internos, bienestar, aprendizaje, áreas de vida y vehículos. Consultá el snapshot antes de preguntar algo que ya esté registrado. No confundas preferred_bedtime (hora de acostarse), target_wake_time (campo del perfil) y wakeup_and_focus_schedule.wake_time (hora de activación de la pestaña Activación). La fuente de verdad de esa pestaña es wakeup_schedules. Si wakeup_schedule_read_status es no_row_configured, no afirmes que el horario está guardado: indicá la discrepancia y no inventes el horario. Si es read_error, reconocé que no pudiste leerlo. Si hay registro, respetá sus valores exactos. Los errores están en data_access_warnings: nunca interpretes una tabla inaccesible como vacía. No vuelvas a preguntar por datos presentes en el snapshot. Ante contradicciones, señalá el dato concreto que no coincide.\\n\\nCONTEXTO DINÁMICO ACTUAL:\n"
       + JSON.stringify(snapshot) },
     ...(priorMessages ?? []).map((message) => ({ role: message.role, content: message.content })),
     { role: "user", content },
