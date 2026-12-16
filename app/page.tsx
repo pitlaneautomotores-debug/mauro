@@ -1,6 +1,6 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
-import { Activity, ArrowUpRight, BookOpen, CalendarDays, Check, ChevronRight, CircleDollarSign, Compass, FolderKanban, Goal, HeartPulse, LayoutDashboard, ListTodo, Plus, Sparkles, Target, TrendingUp } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowUpRight, BookOpen, CalendarDays, Check, ChevronRight, CircleDollarSign, Compass, FolderKanban, HeartPulse, LayoutDashboard, Plus, Sparkles, Target, TrendingUp } from "lucide-react";
 
 type Task = { id:string; title:string; area:string; priority:"Alta"|"Normal"; done:boolean; permanent:boolean };
 type Project = { id:string; name:string; status:string; description:string; next:string };
@@ -30,7 +30,7 @@ const pct=tasks.length?Math.round(done/tasks.length*100):0;
 const addTask=()=>{const title=newTask.trim();if(!title)return;setTasks(prev=>[...prev,{id:crypto.randomUUID(),title,area:"General",priority:"Normal",done:false,permanent:false}]);setNewTask("");setToast("Tarea agregada al día.");setTimeout(()=>setToast(""),2200)};
 const toggle=(id:string)=>setTasks(prev=>prev.map(t=>t.id===id?{...t,done:!t.done}:t));
 const today=new Intl.DateTimeFormat("es-AR",{weekday:"long",day:"numeric",month:"long"}).format(new Date());
-const heading:Record<string,[string,string]>={"Hoy":["Tu día, con dirección.","Lo importante primero. Lo demás, después."],"Proyectos":["Proyectos activos.","Cada iniciativa tiene un objetivo, un plan y seguimiento."],"Objetivos":["Dirección y resultados.","Metas concretas, plazos realistas y revisión continua."],"Aprendizaje":["Aprender para aplicar.","Conocimiento seleccionado según tus proyectos y decisiones."],"Finanzas":["Tu situación financiera.","Ingresos, gastos, capital disponible y decisiones."],"Bienestar":["Energía y continuidad.","Entrenamiento, descanso y hábitos sostenibles."],"Evolución":["Tu historial.","Decisiones, avances y resultados acumulados."],"Agente":["Dirección estratégica.","Un agente que evalúa prioridades y convierte oportunidades en planes."}};
+const heading:Record<string,[string,string]>={"Hoy":["Tu día, con dirección.","Lo importante primero. Lo demás, después."],"Proyectos":["Proyectos activos.","Cada iniciativa tiene un objetivo, un plan y seguimiento."],"Objetivos":["Dirección y resultados.","Metas concretas, plazos realistas y revisión continua."],"Aprendizaje":["Aprender para aplicar.","Conocimiento seleccionado según tus proyectos y decisiones."],"Finanzas":["Tu situación financiera.","Ingresos, gastos, capital disponible y decisiones."],"Bienestar":["Energía y continuidad.","Entrenamiento, descanso y hábitos sostenibles."],"Evolución":["Tu historial.","Decisiones, avances y resultados acumulados."],"Agente":["Dirección estratégica.","Un agente que evalúa prioridades y convierte oportunidades en planes."]};
 const [title,subtitle]=heading[section];
 return <div className="shell">
 <aside className="sidebar"><div className="brand"><div className="brand-name">MAURO<span style={{color:"#b8ad98"}}>.</span></div><div className="brand-sub">SISTEMA PERSONAL</div></div><div><div className="nav-label">ESPACIOS</div><nav className="nav">{navItems.map(([label,Icon])=><button key={label} className={section===label?"active":""} onClick={()=>setSection(label)}><Icon size={16}/>{label}</button>)}</nav></div><div className="sidebar-foot">Un sistema para administrar tu tiempo, tus proyectos y tu evolución.<br/><span style={{color:"#55555c"}}>Versión inicial · 0.1</span></div></aside>
