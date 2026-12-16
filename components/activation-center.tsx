@@ -20,7 +20,10 @@ export default function ActivationCenter() {
   const [time,setTime] = useState("07:00");
   const [interval,setInterval] = useState(15);
   const [count,setCount] = useState(3);
-  const [enabled,setEnabled] = useState(false);\n  const [focusEnabled,setFocusEnabled] = useState(false);\n  const [focusTimeOne,setFocusTimeOne] = useState("10:00");\n  const [focusTimeTwo,setFocusTimeTwo] = useState("16:00");
+  const [enabled,setEnabled] = useState(false);
+  const [focusEnabled,setFocusEnabled] = useState(false);
+  const [focusTimeOne,setFocusTimeOne] = useState("10:00");
+  const [focusTimeTwo,setFocusTimeTwo] = useState("16:00");
   const [loading,setLoading] = useState(true);
   const [busy,setBusy] = useState(false);
   const [permission,setPermission] = useState<NotificationPermission>("default");
@@ -76,7 +79,7 @@ export default function ActivationCenter() {
     setBusy(true);setError("");setMessage("");
     const {error:saveError} = await supabase.from("wakeup_schedules").upsert({
       user_id:userId,enabled,wake_time:time+":00",timezone:TIMEZONE,weekdays:[1,2,3,4,5,6,7],
-      repeat_interval_minutes:interval,repeat_count:count,updated_at:new Date().toISOString()
+      repeat_interval_minutes:interval,repeat_count:count,focus_enabled:focusEnabled,focus_times:[focusTimeOne+":00",focusTimeTwo+":00"],updated_at:new Date().toISOString()
     },{onConflict:"user_id"});
     if (saveError) setError(saveError.message); else setMessage("Configuración guardada.");
     setBusy(false);
@@ -103,7 +106,7 @@ export default function ActivationCenter() {
       <div className="eyebrow">CENTRO DE ACTIVACIÓN</div>
       <h2>Ponerte al tanto, no llenarte de ruido.</h2>
       <p>El tutor usa tus objetivos, proyectos y pendientes para que los avisos tengan contexto. La firmeza cambia según la situación; no hay arengas automáticas ni culpa.</p>
-      <div className="activation-points"><div><ShieldCheck size={15}/> Mensajes asociados a tu cuenta</div><div><Clock3 size={15}/> Horario local de Tucumán</div><div><Moon size={15}/> Se detienen al confirmar que ya estás arriba</div></div>
+      <div className="activation-points"><div><ShieldCheck size={15}/> Mensajes asociados a tu cuenta</div><div><Clock3 size={15}/> Horario local de Tucumán</div><div><Moon size={15}/> La secuencia de despertar se corta al confirmar</div></div>
     </section>
     <section className="panel">
       <div className="panel-head"><div className="panel-title">Despertar y activación</div><span className={"tag "+((enabled||focusEnabled)?"tag-live":"")}>{(enabled||focusEnabled)?"ACTIVO":"PAUSADO"}</span></div>
