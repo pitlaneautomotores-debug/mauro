@@ -102,6 +102,7 @@ export default function AgentChat() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "No se pudo enviar el mensaje.");
       setMessages(current => [...current, data.userMessage, data.assistantMessage]);
+      window.dispatchEvent(new Event("mauro-data-updated"));
     } catch (e) {
       setDraft(content);
       setError(e instanceof Error ? e.message : "Ocurrió un error.");
