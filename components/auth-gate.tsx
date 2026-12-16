@@ -43,7 +43,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
     setBusy(true); setMessage("");
     try {
       if (mode === "signin") {
-        if (username.trim().toUpperCase() !== "ADMIN PITLANE") throw new Error("Usuario incorrecto.");
+        if (username.trim().toUpperCase() !== "ADMIN") throw new Error("Usuario incorrecto.");
         const { error } = await supabase.auth.signInWithPassword({ email: "pitlaneautomotores@gmail.com", password });
         if (error) throw error;
       } else if (mode === "signup") {
