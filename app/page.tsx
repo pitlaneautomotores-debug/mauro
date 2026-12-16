@@ -58,6 +58,7 @@ const [newTask,setNewTask]=useState("");
 const [toast,setToast]=useState("");
 const loadTasks=useCallback(async(uid:string)=>{setLoadingTasks(true);const {data,error}=await supabase.from("task_occurrences").select("id,task_id,status,tasks(title,priority,project_id,projects(name))").eq("user_id",uid).eq("scheduled_for",todayKey()).order("created_at");if(error){setToast("No se pudo cargar la agenda.");setLoadingTasks(false);return;}const rows=(data??[]) as unknown as TaskOccurrenceRow[];setTasks(rows.map((row)=>({id:row.id,taskId:row.task_id,title:row.tasks?.title??"Tarea",area:row.tasks?.projects?.name??"General",priority:row.tasks?.priority==="high"||row.tasks?.priority==="critical"?"Alta":"Normal",done:row.status==="completed",permanent:false})));setLoadingTasks(false);},[]);
 useEffect(()=>{let active=true;supabase.auth.getUser().then(({data})=>{if(active&&data.user){setUserId(data.user.id);void loadTasks(data.user.id);}else if(active)setLoadingTasks(false);});return()=>{active=false;};},[loadTasks]);
+useEffect(()=>{if(!userId)return;const refresh=()=>void loadTasks(userId);window.addEventListener("mauro-data-updated",refresh);return()=>window.removeEventListener("mauro-data-updated",refresh);},[userId,loadTasks]);
 useEffect(()=>{const activation=new URLSearchParams(window.location.search).get("activation");if(activation)setSection("Activación");},[]);
 const done=tasks.filter(t=>t.done).length;
 const active=tasks.filter(t=>!t.done);
