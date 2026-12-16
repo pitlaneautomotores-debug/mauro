@@ -292,12 +292,12 @@ export async function POST(request: Request) {
       method: "POST",
       headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: "google/gemini-3-flash",
+        model: "openai/gpt-6-astra",
         messages: modelMessages,
         tools: agentTools,
         tool_choice: "auto",
-        temperature: 0.55,
-        max_tokens: 1800,
+        reasoning: { effort: "xhigh" },
+        max_tokens: 4000,
       }),
       signal: AbortSignal.timeout(60000),
     }).catch(() => null);
