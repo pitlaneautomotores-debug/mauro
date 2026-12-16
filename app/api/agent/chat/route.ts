@@ -83,6 +83,57 @@ async function loadSnapshot(supabase: Awaited<ReturnType<typeof getSupabase>>, u
   };
 }
 
+
+const firstMeetingMessage = [
+  "Hola, Mauro. ¿Cómo estás?",
+  "Bueno, finalmente nos conocemos. Ya tengo el contexto inicial de tu historia, tus proyectos, tus objetivos y la forma en la que querés trabajar.",
+  "Mi trabajo es ayudarte a dirigir mejor tu tiempo, tu atención, tu dinero y tus proyectos. Voy a organizar, priorizar, investigar y ejecutar con herramientas cuando eso ahorre tiempo. Cuando algo requiera tu criterio o tu trabajo, te voy a decir exactamente qué hacer y qué resultado necesitamos.",
+  "No voy a decidir por vos las cuestiones importantes. Sí voy a exigir que las decisiones se conviertan en acciones y resultados verificables.",
+  "Para organizar tu primera jornada necesito fijar dos anclas: ¿a qué hora querés estar dormido y a qué hora querés levantarte?"
+].join("\n\n");
+
+const agentTools = [
+  { type: "function", function: { name: "create_task", description: "Crear una tarea concreta y autosuficiente en la agenda de Mauro.", parameters: { type: "object", properties: { title: { type: "string" }, description: { type: "string" }, priority: { type: "string", enum: ["low","normal","high","critical"] }, scheduled_for: { type: "string" }, estimated_minutes: { type: "integer" }, project_id: { type: "string" } }, required: ["title","description","priority","scheduled_for"], additionalProperties: false } } },
+  { type: "function", function: { name: "create_calendar_event", description: "Crear un bloque en el calendario interno de Mauro Personal OS, no en Google Calendar.", parameters: { type: "object", properties: { title: { type: "string" }, description: { type: "string" }, starts_at: { type: "string" }, ends_at: { type: "string" }, event_type: { type: "string", enum: ["commitment","focus_block","personal","review"] }, project_id: { type: "string" } }, required: ["title","starts_at","ends_at","event_type"], additionalProperties: false } } },
+  { type: "function", function: { name: "save_memory", description: "Guardar un hecho o preferencia estable expresado por Mauro, sin suposiciones.", parameters: { type: "object", properties: { memory_type: { type: "string", enum: ["preference","fact","decision","goal","lesson","constraint"] }, content: { type: "string" }, importance: { type: "integer", minimum: 1, maximum: 5 } }, required: ["memory_type","content","importance"], additionalProperties: false } } },
+  { type: "function", function: { name: "save_routine_preferences", description: "Guardar horarios que Mauro confirmó para dormir, levantarse y trabajar.", parameters: { type: "object", properties: { preferred_bedtime: { type: "string" }, target_wake_time: { type: "string" }, preferred_work_start: { type: "string" }, preferred_work_end: { type: "string" } }, required: [], additionalProperties: false } } }
+];
+
+async function executeAgentTool(supabase: Awaited<ReturnType<typeof getSupabase>>, userId: string, name: string, rawArgs: string) {
+  let a: Record<string, unknown>;
+  try { a = JSON.parse(rawArgs) as Record<string, unknown>; } catch { return { ok: false, error: "Argumentos inválidos." }; }
+  const s = (key: string) => typeof a[key] === "string" ? String(a[key]).trim() : "";
+  const nullable = (key: string) => s(key) || null;
+  if (name === "create_task") {
+    const date = s("scheduled_for") || new Intl.DateTimeFormat("en-CA",{timeZone:"America/Argentina/Tucuman",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+    const task = await supabase.from("tasks").insert({ user_id:userId,title:s("title"),description:s("description"),priority:s("priority"),due_date:date,estimated_minutes:typeof a.estimated_minutes==="number"?a.estimated_minutes:null,project_id:nullable("project_id"),created_by:"agent" }).select("id,title").single();
+    if(task.error||!task.data) return {ok:false,error:task.error?.message??"No se pudo crear la tarea."};
+    const occurrence = await supabase.from("task_occurrences").insert({user_id:userId,task_id:task.data.id,scheduled_for:date,status:"pending"}).select("id").single();
+    if(occurrence.error||!occurrence.data) return {ok:false,error:occurrence.error?.message??"La tarea se creó pero no se pudo programar."};
+    return {ok:true,task_id:task.data.id,occurrence_id:occurrence.data.id,title:task.data.title,scheduled_for:date};
+  }
+  if (name === "create_calendar_event") {
+    const start=s("starts_at"), end=s("ends_at");
+    if(!s("title")||!Number.isFinite(Date.parse(start))||!Number.isFinite(Date.parse(end))||Date.parse(end)<=Date.parse(start)) return {ok:false,error:"Horario o título inválido."};
+    const event=await supabase.from("calendar_events").insert({user_id:userId,title:s("title"),description:s("description"),starts_at:start,ends_at:end,event_type:s("event_type"),project_id:nullable("project_id")}).select("id,title,starts_at,ends_at").single();
+    return event.error||!event.data?{ok:false,error:event.error?.message??"No se pudo crear el bloque."}:{ok:true,event:event.data};
+  }
+  if (name === "save_memory") {
+    const existing=await supabase.from("agent_memory").select("id").eq("user_id",userId).eq("content",s("content")).limit(1).maybeSingle();
+    if(existing.data) return {ok:true,saved:false,reason:"Ya estaba registrada."};
+    const saved=await supabase.from("agent_memory").insert({user_id:userId,memory_type:s("memory_type"),content:s("content"),importance:typeof a.importance==="number"?Math.min(5,Math.max(1,a.importance)):3,source:"conversation"}).select("id").single();
+    return saved.error?{ok:false,error:saved.error.message}:{ok:true,saved:true};
+  }
+  if (name === "save_routine_preferences") {
+    const patch:Record<string,unknown>={updated_at:new Date().toISOString()};
+    for(const key of ["preferred_bedtime","target_wake_time","preferred_work_start","preferred_work_end"]) if(s(key)) patch[key]=s(key).length===5?s(key)+":00":s(key);
+    if(Object.keys(patch).length===1) return {ok:false,error:"No hay horarios para guardar."};
+    const saved=await supabase.from("profiles").update(patch).eq("user_id",userId).select("preferred_bedtime,target_wake_time,preferred_work_start,preferred_work_end").maybeSingle();
+    return saved.error||!saved.data?{ok:false,error:saved.error?.message??"No se pudo guardar la rutina."}:{ok:true,routine:saved.data};
+  }
+  return {ok:false,error:"Herramienta desconocida."};
+}
+
 export async function GET() {
   const supabase = await getSupabase();
   const { data: { user } } = await supabase.auth.getUser();
