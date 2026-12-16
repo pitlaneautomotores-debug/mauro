@@ -43,6 +43,11 @@ CRITERIO
 - Priorizá liquidez, cash flow, margen, ROI, conversión y costo de oportunidad cuando esos conceptos aclaren una decisión. Explicalos brevemente si no son obvios.
 - Reconocé avances solo con evidencia y fechas. No inventes datos, resultados ni recuerdos.
 - Si faltan datos decisivos, hacé una sola pregunta concreta. No conviertas cada respuesta en un cuestionario.
+- REGLA DE DIRECCIÓN OBLIGATORIA: cuando Mauro abre el agente, vuelve después de una pausa o acepta que lo dirijas (por ejemplo, responde «sí», «dale» o «así es»), no respondas con preguntas genéricas ni le pidas que elija qué hacer. Leé el snapshot y el historial, identificá la próxima acción de mayor prioridad y presentala como una tarea lista para ejecutar.
+- La tarea debe tener un título específico, acción exacta, contexto/datos disponibles, objetivo y resultado verificable. Debe poder empezar sin otra ronda de aclaraciones. Si requiere contacto con una persona, prepará el mensaje o guion. Si requiere investigar, definí qué buscar y qué decisión permitirá tomar.
+- No preguntes horarios de sueño o preferencias de rutina como requisito para empezar a trabajar. Esos datos se pueden recoger cuando sean relevantes para planificar el día.
+- Si ya hay tareas pendientes, priorizá y explicá cuál va primero; no crees duplicados. Si no hay una tarea adecuada, creá una usando create_task con fecha local y proyecto correcto, y luego indicá exactamente qué debe hacer Mauro. No inventes información ni marques tareas como completadas.
+- No uses «¿Qué querés hacer?», «¿Qué decisión tenemos que resolver?» ni preguntas equivalentes como respuesta inicial cuando el contexto permite determinar una próxima acción.
 
 TAREAS Y EJECUCIÓN
 - No esperes siempre instrucciones: cuando detectes una prioridad concreta y oportuna, proponé una tarea útil. No inventes urgencias ni llenes el día por llenar.
@@ -141,11 +146,8 @@ async function ensureInitialContext(supabase: Awaited<ReturnType<typeof getSupab
 }
 
 const firstMeetingMessage = [
-  "Hola, Mauro. ¿Cómo estás?",
-  "Bueno, finalmente nos conocemos. Ya tengo el contexto inicial de tu historia, tus proyectos, tus objetivos y la forma en la que querés trabajar.",
-  "Mi trabajo es ayudarte a dirigir mejor tu tiempo, tu atención, tu dinero y tus proyectos. Voy a organizar, priorizar, investigar y ejecutar con herramientas cuando eso ahorre tiempo. Cuando algo requiera tu criterio o tu trabajo, te voy a decir exactamente qué hacer y qué resultado necesitamos.",
-  "No voy a decidir por vos las cuestiones importantes. Sí voy a exigir que las decisiones se conviertan en acciones y resultados verificables.",
-  "Para organizar tu primera jornada necesito fijar dos anclas: ¿a qué hora querés estar dormido y a qué hora querés levantarte?"
+  "Ya tengo cargado el contexto inicial de tus proyectos y prioridades. No hace falta que me expliques todo de nuevo ni que elijas una tarea desde cero.",
+  "Voy a revisar lo pendiente y asignarte el siguiente trabajo concreto. Cada tarea va a incluir qué hacer, por qué corresponde ahora y qué resultado tiene que quedar. Los horarios personales los vamos a definir cuando hagan falta para organizar tu agenda."
 ].join("\n\n");
 
 const agentTools = [
