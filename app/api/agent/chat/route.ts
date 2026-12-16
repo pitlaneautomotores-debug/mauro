@@ -121,6 +121,9 @@ const firstMeetingMessage = [
 
 const agentTools = [
   { type: "function", function: { name: "create_task", description: "Crear una tarea concreta y autosuficiente en la agenda de Mauro.", parameters: { type: "object", properties: { title: { type: "string" }, description: { type: "string" }, priority: { type: "string", enum: ["low","normal","high","critical"] }, scheduled_for: { type: "string" }, estimated_minutes: { type: "integer" }, project_id: { type: "string" } }, required: ["title","description","priority","scheduled_for"], additionalProperties: false } } },
+  { type: "function", function: { name: "update_task", description: "Modificar una tarea existente. No completarla sin confirmación explícita de Mauro.", parameters: { type: "object", properties: { task_id: {type:"string"}, title: {type:"string"}, description: {type:"string"}, priority: {type:"string",enum:["low","normal","high","critical"]}, status: {type:"string",enum:["active","paused","completed","cancelled"]}, due_date: {type:"string"} }, required:["task_id"], additionalProperties:false } } },
+  { type: "function", function: { name: "complete_task_occurrence", description: "Registrar una tarea diaria como cumplida solo cuando Mauro confirmó que la realizó.", parameters: { type: "object", properties: { occurrence_id:{type:"string"}, result:{type:"string"}, actual_minutes:{type:"integer"} }, required:["occurrence_id"], additionalProperties:false } } },
+  { type: "function", function: { name: "save_daily_review", description: "Guardar la revisión diaria con hechos, pendientes, bloqueos y plan del día siguiente.", parameters: { type: "object", properties: { review_date:{type:"string"}, planned_summary:{type:"string"}, completed_summary:{type:"string"}, blockers:{type:"string"}, agent_assessment:{type:"string"}, tomorrow_plan:{type:"string"} }, required:["review_date","planned_summary","completed_summary","blockers","agent_assessment","tomorrow_plan"], additionalProperties:false } } },
   { type: "function", function: { name: "create_calendar_event", description: "Crear un bloque en el calendario interno de Mauro Personal OS, no en Google Calendar.", parameters: { type: "object", properties: { title: { type: "string" }, description: { type: "string" }, starts_at: { type: "string" }, ends_at: { type: "string" }, event_type: { type: "string", enum: ["commitment","focus_block","personal","review"] }, project_id: { type: "string" } }, required: ["title","starts_at","ends_at","event_type"], additionalProperties: false } } },
   { type: "function", function: { name: "save_memory", description: "Guardar un hecho o preferencia estable expresado por Mauro, sin suposiciones.", parameters: { type: "object", properties: { memory_type: { type: "string", enum: ["preference","fact","decision","goal","lesson","constraint"] }, content: { type: "string" }, importance: { type: "integer", minimum: 1, maximum: 5 } }, required: ["memory_type","content","importance"], additionalProperties: false } } },
   { type: "function", function: { name: "save_routine_preferences", description: "Guardar horarios que Mauro confirmó para dormir, levantarse y trabajar.", parameters: { type: "object", properties: { preferred_bedtime: { type: "string" }, target_wake_time: { type: "string" }, preferred_work_start: { type: "string" }, preferred_work_end: { type: "string" } }, required: [], additionalProperties: false } } }
@@ -138,6 +141,32 @@ async function executeAgentTool(supabase: Awaited<ReturnType<typeof getSupabase>
     const occurrence = await supabase.from("task_occurrences").insert({user_id:userId,task_id:task.data.id,scheduled_for:date,status:"pending"}).select("id").single();
     if(occurrence.error||!occurrence.data) return {ok:false,error:occurrence.error?.message??"La tarea se creó pero no se pudo programar."};
     return {ok:true,task_id:task.data.id,occurrence_id:occurrence.data.id,title:task.data.title,scheduled_for:date};
+  }
+  if (name === "update_task") {
+    const taskId=s("task_id");
+    if(!taskId) return {ok:false,error:"Falta task_id."};
+    const patch:Record<string,unknown>={updated_at:new Date().toISOString()};
+    for(const key of ["title","description","priority","status","due_date"]) if(s(key)) patch[key]=s(key);
+    if(Object.keys(patch).length===1) return {ok:false,error:"No hay cambios para aplicar."};
+    const updated=await supabase.from("tasks").update(patch).eq("id",taskId).eq("user_id",userId).select("id,title,status,due_date").maybeSingle();
+    return updated.error||!updated.data?{ok:false,error:updated.error?.message??"No se encontró la tarea."}:{ok:true,task:updated.data};
+  }
+  if (name === "complete_task_occurrence") {
+    const occurrenceId=s("occurrence_id");
+    if(!occurrenceId) return {ok:false,error:"Falta occurrence_id."};
+    const patch:Record<string,unknown>={status:"completed",completed_at:new Date().toISOString(),result:s("result")};
+    if(typeof a.actual_minutes==="number") patch.actual_minutes=a.actual_minutes;
+    const updated=await supabase.from("task_occurrences").update(patch).eq("id",occurrenceId).eq("user_id",userId).select("id,status,completed_at").maybeSingle();
+    return updated.error||!updated.data?{ok:false,error:updated.error?.message??"No se encontró la tarea programada."}:{ok:true,occurrence:updated.data};
+  }
+  if (name === "save_daily_review") {
+    const reviewDate=s("review_date")||new Intl.DateTimeFormat("en-CA",{timeZone:"America/Argentina/Tucuman",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+    const values={planned_summary:s("planned_summary"),completed_summary:s("completed_summary"),blockers:s("blockers"),agent_assessment:s("agent_assessment"),tomorrow_plan:s("tomorrow_plan"),updated_at:new Date().toISOString()};
+    const existing=await supabase.from("daily_reviews").select("id").eq("user_id",userId).eq("review_date",reviewDate).maybeSingle();
+    const saved=existing.data
+      ? await supabase.from("daily_reviews").update(values).eq("id",existing.data.id).eq("user_id",userId).select("id").single()
+      : await supabase.from("daily_reviews").insert({user_id:userId,review_date:reviewDate,...values}).select("id").single();
+    return saved.error?{ok:false,error:saved.error.message}:{ok:true,review_id:saved.data.id,review_date:reviewDate};
   }
   if (name === "create_calendar_event") {
     const start=s("starts_at"), end=s("ends_at");
