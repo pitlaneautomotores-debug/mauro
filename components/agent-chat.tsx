@@ -37,7 +37,7 @@ export default function AgentChat() {
     fetch("/api/agent/chat").then(async response => {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "No se pudo abrir el agente.");
-      if (active) { setThreadId(data.thread.id); setMessages(data.messages ?? []); }
+      if (active) { setThreadId(data.thread.id); setMessages(data.messages ?? []); window.dispatchEvent(new Event("mauro-data-updated")); }
     }).catch(e => { if (active) setError(e.message); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; recognitionRef.current?.stop(); };
   }, []);
