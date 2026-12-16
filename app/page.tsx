@@ -1,11 +1,45 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase-browser";
 import { ArrowUpRight, BookOpen, CalendarDays, Check, ChevronRight, CircleDollarSign, Compass, FolderKanban, HeartPulse, LayoutDashboard, Plus, Sparkles, Target, TrendingUp } from "lucide-react";
 
 type Task = { id:string; taskId:string; title:string; area:string; priority:"Alta"|"Normal"; done:boolean; permanent:boolean };
 type Project = { id:string; name:string; status:string; description:string; next:string };
 const initialTasks:Task[]=[];
+type TaskOccurrenceRow = {
+  id: string;
+  task_id: string;
+  status: string;
+  tasks: { title: string; priority: string; project_id: string | null; projects: { name: string } | null } | null;
+};
+const todayKey = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Tucuman", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+let clickAudioContext: AudioContext | null = null;
+function playButtonClick() {
+  try {
+    const AudioContextConstructor = window.AudioContext;
+    clickAudioContext ??= new AudioContextConstructor();
+    const context = clickAudioContext;
+    if (context.state === "suspended") void context.resume();
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    const now = context.currentTime;
+    oscillator.type = "sine";
+    oscillator.frequency.setValueAtTime(1150, now);
+    oscillator.frequency.exponentialRampToValueAtTime(760, now + 0.028);
+    gain.gain.setValueAtTime(0.018, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.035);
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+    oscillator.start(now);
+    oscillator.stop(now + 0.04);
+  } catch {
+    // Audio is optional; never interrupt the interface if the browser blocks it.
+  }
+}
+function handleButtonClickCapture(event: React.MouseEvent<HTMLDivElement>) {
+  const target = event.target;
+  if (target instanceof Element && target.closest("button")) playButtonClick();
+}
 const initialProjects:Project[]=[
 {id:"p1",name:"Pitlane",status:"Activo · Prioridad principal",description:"Intermediación y comercialización de vehículos. Objetivo: generar operaciones e ingresos propios.",next:"Captación, seguimiento comercial y primera venta."},
 {id:"p2",name:"Tienda online",status:"En evaluación",description:"Segunda fuente potencial de ingresos, iniciada con capital limitado y validación previa.",next:"Investigar modelos, productos y proveedores."},
@@ -20,9 +54,8 @@ const [loadingTasks,setLoadingTasks]=useState(true);
 const [projects]=useState<Project[]>(initialProjects);
 const [newTask,setNewTask]=useState("");
 const [toast,setToast]=useState("");
-const todayKey=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"America/Argentina/Tucuman",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
-const loadTasks=async(uid:string)=>{setLoadingTasks(true);const {data,error}=await supabase.from("task_occurrences").select("id,task_id,status,tasks(title,priority,project_id,projects(name))").eq("user_id",uid).eq("scheduled_for",todayKey()).order("created_at");if(!error&&data){setTasks(data.map((row:any)=>({id:row.id,taskId:row.task_id,title:row.tasks?.title??"Tarea",area:row.tasks?.projects?.name??"General",priority:row.tasks?.priority==="high"||row.tasks?.priority==="critical"?"Alta":"Normal",done:row.status==="completed",permanent:false})));}setLoadingTasks(false);};
-useEffect(()=>{let active=true;supabase.auth.getUser().then(({data})=>{if(active&&data.user){setUserId(data.user.id);void loadTasks(data.user.id);}else if(active)setLoadingTasks(false);});return()=>{active=false;};},[]);
+const loadTasks=useCallback(async(uid:string)=>{setLoadingTasks(true);const {data,error}=await supabase.from("task_occurrences").select("id,task_id,status,tasks(title,priority,project_id,projects(name))").eq("user_id",uid).eq("scheduled_for",todayKey()).order("created_at");if(error){setToast("No se pudo cargar la agenda.");setLoadingTasks(false);return;}const rows=(data??[]) as unknown as TaskOccurrenceRow[];setTasks(rows.map((row)=>({id:row.id,taskId:row.task_id,title:row.tasks?.title??"Tarea",area:row.tasks?.projects?.name??"General",priority:row.tasks?.priority==="high"||row.tasks?.priority==="critical"?"Alta":"Normal",done:row.status==="completed",permanent:false})));setLoadingTasks(false);},[]);
+useEffect(()=>{let active=true;supabase.auth.getUser().then(({data})=>{if(active&&data.user){setUserId(data.user.id);void loadTasks(data.user.id);}else if(active)setLoadingTasks(false);});return()=>{active=false;};},[loadTasks]);
 const done=tasks.filter(t=>t.done).length;
 const active=tasks.filter(t=>!t.done);
 const pct=tasks.length?Math.round(done/tasks.length*100):0;
@@ -31,7 +64,7 @@ const toggle=async(id:string)=>{const task=tasks.find(t=>t.id===id);if(!task)ret
 const today=new Intl.DateTimeFormat("es-AR",{weekday:"long",day:"numeric",month:"long"}).format(new Date());
 const heading:Record<string,[string,string]>={"Hoy":["Tu día, con dirección.","Lo importante primero. Lo demás, después."],"Proyectos":["Proyectos activos.","Cada iniciativa tiene un objetivo, un plan y seguimiento."],"Objetivos":["Dirección y resultados.","Metas concretas, plazos realistas y revisión continua."],"Aprendizaje":["Aprender para aplicar.","Conocimiento seleccionado según tus proyectos y decisiones."],"Finanzas":["Tu situación financiera.","Ingresos, gastos, capital disponible y decisiones."],"Bienestar":["Energía y continuidad.","Entrenamiento, descanso y hábitos sostenibles."],"Evolución":["Tu historial.","Decisiones, avances y resultados acumulados."],"Agente":["Dirección estratégica.","Un agente que evalúa prioridades y convierte oportunidades en planes."]};
 const [title,subtitle]=heading[section];
-return <div className="shell">
+return <div className="shell" onClickCapture={handleButtonClickCapture}>
 <aside className="sidebar"><div className="brand"><div className="brand-name">MAURO<span style={{color:"#b8ad98"}}>.</span></div><div className="brand-sub">SISTEMA PERSONAL</div></div><div><div className="nav-label">ESPACIOS</div><nav className="nav">{navItems.map(([label,Icon])=><button key={label} className={section===label?"active":""} onClick={()=>setSection(label)}><Icon size={16}/>{label}</button>)}</nav></div><div className="sidebar-foot">Un sistema para administrar tu tiempo, tus proyectos y tu evolución.<br/><span style={{color:"#55555c"}}>Versión inicial · 0.1</span></div></aside>
 <main className="main"><div className="topline"><div className="eyebrow">ESPACIO PERSONAL / {section.toUpperCase()}</div><div className="date">{today}</div></div>
 <div className="welcome"><div><h1>{title}</h1><div className="subhead">{subtitle}</div></div>{section==="Hoy"&&<button className="primary" onClick={()=>document.getElementById("new-task")?.focus()}><Plus size={14} style={{verticalAlign:"middle",marginRight:5}}/>Nueva tarea</button>}</div>
