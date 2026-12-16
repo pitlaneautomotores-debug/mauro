@@ -27,6 +27,8 @@ export default function ActivationCenter() {
   const [loading,setLoading] = useState(true);
   const [busy,setBusy] = useState(false);
   const [permission,setPermission] = useState<NotificationPermission>("default");
+  const [hasSubscription,setHasSubscription] = useState(false);
+  const [testing,setTesting] = useState(false);
   const [message,setMessage] = useState("");
   const [error,setError] = useState("");
 
@@ -36,8 +38,12 @@ export default function ActivationCenter() {
     supabase.auth.getUser().then(async ({data}) => {
       if (!data.user) { if(active){setError("Iniciá sesión para configurar tus avisos.");setLoading(false);} return; }
       const uid = data.user.id;
-      const {data:row} = await supabase.from("wakeup_schedules").select("id,enabled,wake_time,repeat_interval_minutes,repeat_count,last_confirmed_date,focus_enabled,focus_times").eq("user_id",uid).maybeSingle();
+      const [{data:row},{data:subscription}] = await Promise.all([
+        supabase.from("wakeup_schedules").select("id,enabled,wake_time,repeat_interval_minutes,repeat_count,last_confirmed_date,focus_enabled,focus_times").eq("user_id",uid).maybeSingle(),
+        supabase.from("push_subscriptions").select("id").eq("user_id",uid).limit(1).maybeSingle(),
+      ]);
       if (!active) return;
+      setHasSubscription(Boolean(subscription));
       setUserId(uid);
       if (row) { setTime(String(row.wake_time).slice(0,5));setInterval(row.repeat_interval_minutes);setCount(row.repeat_count);setEnabled(row.enabled);setFocusEnabled(row.focus_enabled);if(row.focus_times?.[0])setFocusTimeOne(String(row.focus_times[0]).slice(0,5));if(row.focus_times?.[1])setFocusTimeTwo(String(row.focus_times[1]).slice(0,5)); }
       setLoading(false);
@@ -48,7 +54,10 @@ export default function ActivationCenter() {
   async function enable() {
     setBusy(true);setError("");setMessage("");
     try {
-      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) throw new Error("Este navegador no admite notificaciones push. En iPhone, agregá Mauro a la pantalla de inicio y abrilo desde ese ícono.");
+      const isAppleMobile = /iPhone|iPad|iPod/.test(navigator.userAgent);
+      const isInstalled = window.matchMedia("(display-mode: standalone)").matches || Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
+      if (isAppleMobile && !isInstalled) throw new Error("En iPhone/iPad, primero agregá Mauro a Inicio desde Safari (Compartir → Agregar a pantalla de inicio) y abrí la app desde ese ícono. iOS solo habilita push para la web app instalada.");
+      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) throw new Error("Este navegador no admite notificaciones push. Abrí Mauro desde un navegador compatible.");
       const granted = await Notification.requestPermission();
       setPermission(granted);
       if (granted !== "granted") throw new Error("No se concedió permiso para notificaciones.");
@@ -70,7 +79,7 @@ export default function ActivationCenter() {
         repeat_interval_minutes:interval,repeat_count:count,focus_enabled:focusEnabled,focus_times:[focusTimeOne+":00",focusTimeTwo+":00"],updated_at:new Date().toISOString()
       },{onConflict:"user_id"});
       if (scheduleError) throw scheduleError;
-      setEnabled(true);setMessage("Avisos activados. Se enviarán según el horario y la repetición configurados.");
+      setEnabled(true);setHasSubscription(true);setMessage("Dispositivo registrado y horarios guardados. Enviá una prueba para verificar la recepción.");
     } catch (e) { setError(e instanceof Error ? e.message : "No se pudo activar el sistema."); }
     finally { setBusy(false); }
   }
@@ -83,6 +92,23 @@ export default function ActivationCenter() {
     },{onConflict:"user_id"});
     if (saveError) setError(saveError.message); else setMessage("Configuración guardada.");
     setBusy(false);
+  }
+
+  async function testPush() {
+    setTesting(true);setError("");setMessage("");
+    try {
+      const {data:{session},error:sessionError} = await supabase.auth.getSession();
+      if (sessionError || !session?.access_token) throw new Error("La sesión venció. Volvé a iniciar sesión.");
+      const response = await fetch("https://yemtnvupggewxtcyjtfc.supabase.co/functions/v1/mauro-push-dispatch", {
+        method:"POST",
+        headers:{"Content-Type":"application/json","Authorization":"Bearer "+session.access_token},
+        body:JSON.stringify({action:"test"}),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "No se pudo enviar la notificación de prueba.");
+      setMessage("Prueba enviada al dispositivo. Si no aparece, revisá los permisos y el modo de concentración.");
+    } catch(e) { setError(e instanceof Error ? e.message : "Falló la prueba push."); }
+    finally { setTesting(false); }
   }
 
   async function confirmWake() {
@@ -127,10 +153,11 @@ export default function ActivationCenter() {
       </div>
       <div className="activation-summary">Despertar: primer aviso {time}; después, {count} recordatorios cada {interval} minutos. {focusEnabled?("Además, dos cortes de foco a las "+focusTimeOne+" y "+focusTimeTwo+". "):""}Zona horaria: Argentina/Tucumán.</div>
       <div className="activation-actions">
-        {!enabled ? <button className="primary" onClick={enable} disabled={busy || !userId}>{busy?"Activando…":"Activar notificaciones"}</button> : <><button className="primary" onClick={saveSettings} disabled={busy}>{busy?"Guardando…":"Guardar cambios"}</button><button className="secondary" onClick={disable} disabled={busy}>Pausar</button></>}
+        {!enabled || !hasSubscription ? <button className="primary" onClick={enable} disabled={busy || !userId}>{busy?"Activando…":hasSubscription?"Registrar este dispositivo":"Activar notificaciones"}</button> : <><button className="primary" onClick={saveSettings} disabled={busy}>{busy?"Guardando…":"Guardar cambios"}</button><button className="secondary" onClick={disable} disabled={busy}>Pausar</button></>}
+        {hasSubscription&&<button className="secondary" onClick={testPush} disabled={testing||busy}>{testing?"Enviando prueba…":"Enviar notificación de prueba"}</button>}
         {enabled && <button className="secondary" onClick={confirmWake} disabled={busy}><CheckCircle2 size={14}/> Ya estoy arriba</button>}
       </div>
-      <div className="small-muted" style={{marginTop:12}}>Permiso del navegador: {permission==="granted"?"concedido":permission==="denied"?"bloqueado":"sin configurar"}.</div>
+      <div className="small-muted" style={{marginTop:12}}>Permiso del navegador: {permission==="granted"?"concedido":permission==="denied"?"bloqueado":"sin configurar"}. Dispositivo push: {hasSubscription?"registrado":"sin registrar"}.</div>
       {message&&<div className="activation-success">{message}</div>}
       {error&&<div className="agent-error">{error}</div>}
     </section>
