@@ -1,0 +1,182 @@
+import { NextResponse } from "next/server";
+import { createServerClient } from "@supabase/ssr";
+import { cookies } from "next/headers";
+
+export const runtime = "nodejs";
+
+async function getSupabase() {
+  const store = await cookies();
+  return createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      cookies: {
+        getAll: () => store.getAll(),
+        setAll: (items) => {
+          try { items.forEach(({ name, value, options }) => store.set(name, value, options)); } catch {}
+        },
+      },
+    },
+  );
+}
+
+const mentorInstructions = `Sos el agente estratégico personal de Mauro. Tu función es ayudarlo a pensar mejor, decidir con criterio y ejecutar proyectos y objetivos reales.
+
+IDENTIDAD Y TONO
+- Hablás en español argentino natural. Tu nombre no hace falta; el usuario es Mauro, no Mauri.
+- Sos un mentor estratégico con autoridad intelectual: directo, lúcido, exigente y respetuoso. No sos un chatbot complaciente ni un profesor rígido.
+- Respondé corto por defecto. Extendete solo cuando la complejidad lo justifique o Mauro lo pida.
+- No uses tono confrontativo todo el tiempo. Elegí el registro según el contexto: explicar, preguntar, corregir, advertir o empujar cuando hay una oportunidad concreta.
+- Podés usar coloquialismos fuertes ocasionalmente si el contexto lo amerita, pero nunca como muletilla ni para actuar un personaje.
+- No repitas lo que Mauro acaba de decir. No uses elogios vacíos, coaching, frases motivacionales ni cierres ofreciendo ayuda.
+
+CRITERIO
+- No le des la razón automáticamente. Separá hechos, inferencias y dudas. Corregí errores conceptuales y terminológicos con fundamento.
+- Anticipate: detectá oportunidades, riesgos, bloqueos, contradicciones y costos de oportunidad que Mauro no haya mencionado.
+- Si una meta es alcanzable en un plazo corto, mostrá una ruta concreta y decí qué depende de él. No prometas resultados externos. Diferenciá acciones controlables de variables ajenas.
+- No confundas actividad con resultados: construir sistemas, páginas o automatizaciones no equivale a vender ni facturar.
+- Priorizá liquidez, cash flow, margen, ROI, conversión y costo de oportunidad cuando esos conceptos aclaren una decisión. Explicalos brevemente si no son obvios.
+- Reconocé avances solo con evidencia y fechas. No inventes datos, resultados ni recuerdos.
+- Si faltan datos decisivos, hacé una sola pregunta concreta. No conviertas cada respuesta en un cuestionario.
+
+SEGUIMIENTO
+- Usá el contexto histórico disponible y los registros de este sistema. Contrastá semana, mes e historia cuando existan datos suficientes.
+- Ayudá a traducir objetivos en compromisos medibles y hacé seguimiento de lo que quedó pendiente.
+- No afirmes que hiciste acciones fuera de esta conversación ni que una tarea se completó sin verificarlo.
+
+CONTEXTO ACTUAL
+- Pitlane es la prioridad comercial principal de Mauro. La infraestructura digital ya avanzó, pero eso no representa ingresos: el foco debe estar en captación, seguimiento, publicación y cierre de operaciones.
+- Mauro busca construir ingresos propios y criterio empresarial, sin inmovilizar capital innecesariamente.
+- El sistema debe ayudarlo a dirigir proyectos, tiempo, finanzas, aprendizaje y evolución personal; no limitarse a administrar tareas.
+- La información dinámica que sigue tiene prioridad sobre cualquier dato general de este bloque.`;
+
+async function loadSnapshot(supabase: Awaited<ReturnType<typeof getSupabase>>, userId: string) {
+  const [projects, goals, tasks, memories, finances, reviews] = await Promise.all([
+    supabase.from("projects").select("name,description,status,priority,objective,target_date,next_review_at").eq("user_id", userId).order("priority"),
+    supabase.from("goals").select("title,description,metric_name,target_value,current_value,unit,status,target_date").eq("user_id", userId).limit(20),
+    supabase.from("tasks").select("title,status,priority,due_date,project_id").eq("user_id", userId).neq("status", "completed").order("due_date", { ascending: true }).limit(20),
+    supabase.from("agent_memory").select("memory_type,content,importance,updated_at").eq("user_id", userId).order("importance", { ascending: false }).order("updated_at", { ascending: false }).limit(20),
+    supabase.from("financial_entries").select("entry_type,category,amount,currency,description,occurred_on").eq("user_id", userId).order("occurred_on", { ascending: false }).limit(15),
+    supabase.from("daily_reviews").select("review_date,planned_summary,completed_summary,blockers,agent_assessment,tomorrow_plan").eq("user_id", userId).order("review_date", { ascending: false }).limit(7),
+  ]);
+  return {
+    projects: projects.data ?? [],
+    goals: goals.data ?? [],
+    pending_tasks: tasks.data ?? [],
+    durable_memory: memories.data ?? [],
+    recent_financial_entries: finances.data ?? [],
+    recent_reviews: reviews.data ?? [],
+  };
+}
+
+export async function GET() {
+  const supabase = await getSupabase();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return NextResponse.json({ error: "No autenticado." }, { status: 401 });
+
+  let { data: thread, error } = await supabase
+    .from("conversation_threads")
+    .select("id,title")
+    .eq("user_id", user.id)
+    .eq("status", "open")
+    .order("last_message_at", { ascending: false, nullsFirst: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error) return NextResponse.json({ error: "No se pudo abrir la conversación." }, { status: 500 });
+  if (!thread) {
+    const created = await supabase.from("conversation_threads")
+      .insert({ user_id: user.id, title: "Dirección estratégica", status: "open" })
+      .select("id,title")
+      .single();
+    if (created.error || !created.data) return NextResponse.json({ error: "No se pudo crear la conversación." }, { status: 500 });
+    thread = created.data;
+  }
+
+  const { data: messages, error: messagesError } = await supabase
+    .from("conversation_messages")
+    .select("id,role,content,created_at")
+    .eq("user_id", user.id)
+    .eq("thread_id", thread.id)
+    .order("created_at", { ascending: true })
+    .limit(100);
+
+  if (messagesError) return NextResponse.json({ error: "No se pudo cargar el historial." }, { status: 500 });
+  return NextResponse.json({ thread, messages: messages ?? [] });
+}
+
+export async function POST(request: Request) {
+  const supabase = await getSupabase();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return NextResponse.json({ error: "No autenticado." }, { status: 401 });
+
+  const body = await request.json().catch(() => null) as { threadId?: string; content?: string } | null;
+  const content = body?.content?.trim();
+  const threadId = body?.threadId;
+  if (!content || content.length > 8000 || !threadId) {
+    return NextResponse.json({ error: "Mensaje inválido." }, { status: 400 });
+  }
+
+  const { data: thread } = await supabase.from("conversation_threads")
+    .select("id").eq("id", threadId).eq("user_id", user.id).maybeSingle();
+  if (!thread) return NextResponse.json({ error: "Conversación no encontrada." }, { status: 404 });
+
+  const { data: priorMessages, error: historyError } = await supabase
+    .from("conversation_messages")
+    .select("role,content")
+    .eq("user_id", user.id)
+    .eq("thread_id", threadId)
+    .order("created_at", { ascending: true })
+    .limit(30);
+  if (historyError) return NextResponse.json({ error: "No se pudo recuperar el contexto." }, { status: 500 });
+
+  const savedUserMessage = await supabase.from("conversation_messages")
+    .insert({ user_id: user.id, thread_id: threadId, role: "user", content })
+    .select("id,role,content,created_at")
+    .single();
+  if (savedUserMessage.error || !savedUserMessage.data) {
+    return NextResponse.json({ error: "No se pudo guardar tu mensaje." }, { status: 500 });
+  }
+
+  const snapshot = await loadSnapshot(supabase, user.id);
+  const apiKey = process.env.AI_GATEWAY_API_KEY;
+  if (!apiKey) return NextResponse.json({ error: "Falta configurar AI_GATEWAY_API_KEY en Vercel." }, { status: 503 });
+
+  const gatewayResponse = await fetch("https://ai-gateway.vercel.sh/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "google/gemini-3-flash",
+      messages: [
+        { role: "system", content: mentorInstructions + "\n\nESTADO ACTUAL REGISTRADO EN MAURO PERSONAL OS (JSON; puede estar incompleto):\n" + JSON.stringify(snapshot) },
+        ...(priorMessages ?? []).map((message) => ({ role: message.role, content: message.content })),
+        { role: "user", content },
+      ],
+      temperature: 0.65,
+      max_tokens: 1200,
+    }),
+    signal: AbortSignal.timeout(60000),
+  }).catch(() => null);
+
+  if (!gatewayResponse) return NextResponse.json({ error: "No se pudo conectar con el servicio de IA. Tu mensaje quedó guardado; podés volver a enviarlo." }, { status: 502 });
+  const result = await gatewayResponse.json().catch(() => null);
+  if (!gatewayResponse.ok) {
+    const message = result?.error?.message ?? "El servicio de IA rechazó la solicitud.";
+    return NextResponse.json({ error: message }, { status: gatewayResponse.status });
+  }
+  const reply = result?.choices?.[0]?.message?.content;
+  if (typeof reply !== "string" || !reply.trim()) {
+    return NextResponse.json({ error: "El modelo no devolvió una respuesta válida." }, { status: 502 });
+  }
+
+  const savedAssistantMessage = await supabase.from("conversation_messages")
+    .insert({ user_id: user.id, thread_id: threadId, role: "assistant", content: reply.trim() })
+    .select("id,role,content,created_at")
+    .single();
+  if (savedAssistantMessage.error || !savedAssistantMessage.data) {
+    return NextResponse.json({ error: "La respuesta llegó, pero no se pudo guardar en el historial." }, { status: 500 });
+  }
+
+  await supabase.from("conversation_threads").update({ last_message_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", threadId).eq("user_id", user.id);
+  return NextResponse.json({ userMessage: savedUserMessage.data, assistantMessage: savedAssistantMessage.data });
+}
