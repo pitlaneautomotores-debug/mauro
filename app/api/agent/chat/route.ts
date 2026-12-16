@@ -299,7 +299,19 @@ export async function POST(request: Request) {
       key: process.env.OPENROUTER_API_KEY, model: "openrouter/free", reasoning: false,
     });
 
-    let result: any = null;
+    type ChatCompletionResponse = {
+      error?: { message?: string };
+      choices?: Array<{
+        message?: {
+          content?: unknown;
+          tool_calls?: Array<{
+            id?: string;
+            function?: { name?: string; arguments?: string };
+          }>;
+        };
+      }>;
+    };
+    let result: ChatCompletionResponse | null = null;
     let lastProviderError = "No hay proveedores disponibles.";
     let providerUsed = "";
     for (const provider of providers) {
