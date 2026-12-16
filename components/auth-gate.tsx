@@ -15,7 +15,10 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    const recoveryRequested = new URLSearchParams(window.location.search).get("recovery") === "1";
+    const params = new URLSearchParams(window.location.search);
+    const recoveryRequested = params.get("recovery") === "1";
+    const recoveryError = params.get("recovery_error");
+    if (recoveryError) setMessage(recoveryError === "missing_code" ? "El enlace llegó sin código de recuperación. Revisá la URL de redirección y la plantilla de correo en Supabase." : "El enlace de recuperación venció o no es válido. Solicitá uno nuevo.");
     if (recoveryRequested) {
       setMode("update");
       setUnlocked(false);
@@ -48,7 +51,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
         if (error) throw error;
         if (!data.session) setMessage("Revisá tu correo para confirmar la cuenta. Después volvé e iniciá sesión.");
       } else if (mode === "reset") {
-        const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: `${window.location.origin}/auth/callback` });
+        const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: "https://mauro-personal.vercel.app/auth/callback" });
         if (error) throw error;
         setMessage("Si el correo está registrado, vas a recibir un enlace para restablecer la contraseña.");
       } else {
