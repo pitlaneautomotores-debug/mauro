@@ -275,8 +275,8 @@ export async function POST(request: Request) {
   }
 
   const snapshot = await loadSnapshot(supabase, user.id);
-  const apiKey = process.env.AI_GATEWAY_API_KEY;
-  if (!apiKey) return NextResponse.json({ error: "Falta configurar AI_GATEWAY_API_KEY en Vercel." }, { status: 503 });
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) return NextResponse.json({ error: "Falta configurar GROQ_API_KEY en Vercel para habilitar el proveedor gratuito." }, { status: 503 });
 
   const modelMessages: Array<Record<string, unknown>> = [
     { role: "system", content: mentorInstructions
@@ -288,15 +288,15 @@ export async function POST(request: Request) {
 
   let reply = "";
   for (let step = 0; step < 5; step++) {
-    const gatewayResponse = await fetch("https://ai-gateway.vercel.sh/v1/chat/completions", {
+    const gatewayResponse = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: "openai/gpt-6-astra",
+        model: "openai/gpt-oss-120b",
         messages: modelMessages,
         tools: agentTools,
         tool_choice: "auto",
-        reasoning: { effort: "xhigh" },
+        reasoning_effort: "high",
         max_tokens: 4000,
       }),
       signal: AbortSignal.timeout(60000),
