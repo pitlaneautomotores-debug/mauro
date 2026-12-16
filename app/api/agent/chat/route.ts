@@ -65,24 +65,23 @@ CONTEXTO ACTUAL
 - La información dinámica que sigue tiene prioridad sobre cualquier dato general de este bloque.`;
 
 async function loadSnapshot(supabase: Awaited<ReturnType<typeof getSupabase>>, userId: string) {
-  const [projects, goals, tasks, memories, finances, reviews] = await Promise.all([
-    supabase.from("projects").select("name,description,status,priority,objective,target_date,next_review_at").eq("user_id", userId).order("priority"),
-    supabase.from("goals").select("title,description,metric_name,target_value,current_value,unit,status,target_date").eq("user_id", userId).limit(20),
-    supabase.from("tasks").select("title,status,priority,due_date,project_id").eq("user_id", userId).neq("status", "completed").order("due_date", { ascending: true }).limit(20),
-    supabase.from("agent_memory").select("memory_type,content,importance,updated_at").eq("user_id", userId).order("importance", { ascending: false }).order("updated_at", { ascending: false }).limit(20),
-    supabase.from("financial_entries").select("entry_type,category,amount,currency,description,occurred_on").eq("user_id", userId).order("occurred_on", { ascending: false }).limit(15),
-    supabase.from("daily_reviews").select("review_date,planned_summary,completed_summary,blockers,agent_assessment,tomorrow_plan").eq("user_id", userId).order("review_date", { ascending: false }).limit(7),
+  const timezone = "America/Argentina/Tucuman";
+  const localNow = new Intl.DateTimeFormat("es-AR", { timeZone: timezone, dateStyle: "full", timeStyle: "long" }).format(new Date());
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const [profile, projects, goals, tasks, occurrences, memories, finances, reviews, wakeup, events] = await Promise.all([
+    supabase.from("profiles").select("display_name,timezone,preferred_bedtime,target_wake_time,preferred_work_start,preferred_work_end,days_off").eq("user_id",userId).maybeSingle(),
+    supabase.from("projects").select("id,name,description,status,priority,objective,target_date,next_review_at").eq("user_id",userId).order("priority"),
+    supabase.from("goals").select("id,title,description,metric_name,target_value,current_value,unit,status,target_date,project_id").eq("user_id",userId).limit(30),
+    supabase.from("tasks").select("id,title,description,status,priority,due_date,estimated_minutes,project_id,goal_id").eq("user_id",userId).neq("status","completed").order("due_date").limit(40),
+    supabase.from("task_occurrences").select("id,task_id,scheduled_for,status,result,actual_minutes").eq("user_id",userId).gte("scheduled_for",today).order("scheduled_for").limit(40),
+    supabase.from("agent_memory").select("memory_type,content,importance,updated_at,project_id").eq("user_id",userId).order("importance",{ascending:false}).order("updated_at",{ascending:false}).limit(50),
+    supabase.from("financial_entries").select("entry_type,category,amount,currency,description,occurred_on").eq("user_id",userId).order("occurred_on",{ascending:false}).limit(20),
+    supabase.from("daily_reviews").select("review_date,planned_summary,completed_summary,blockers,agent_assessment,tomorrow_plan").eq("user_id",userId).order("review_date",{ascending:false}).limit(10),
+    supabase.from("wakeup_schedules").select("enabled,wake_time,timezone,weekdays,repeat_interval_minutes,repeat_count,focus_enabled,focus_times").eq("user_id",userId).maybeSingle(),
+    supabase.from("calendar_events").select("id,title,description,starts_at,ends_at,event_type,project_id").eq("user_id",userId).gte("starts_at",new Date().toISOString()).order("starts_at").limit(30),
   ]);
-  return {
-    projects: projects.data ?? [],
-    goals: goals.data ?? [],
-    pending_tasks: tasks.data ?? [],
-    durable_memory: memories.data ?? [],
-    recent_financial_entries: finances.data ?? [],
-    recent_reviews: reviews.data ?? [],
-  };
+  return { local_datetime:localNow, local_date:today, timezone, profile:profile.data??null, projects:projects.data??[], goals:goals.data??[], active_tasks:tasks.data??[], upcoming_task_occurrences:occurrences.data??[], durable_memory:memories.data??[], recent_financial_entries:finances.data??[], recent_daily_reviews:reviews.data??[], wakeup_and_focus_schedule:wakeup.data??null, upcoming_calendar_events:events.data??[] };
 }
-
 
 const firstMeetingMessage = [
   "Hola, Mauro. ¿Cómo estás?",
