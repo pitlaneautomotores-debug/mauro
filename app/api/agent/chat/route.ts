@@ -62,13 +62,14 @@ CONTEXTO ACTUAL
 - Un objetivo económico explícito es alcanzar USD 3.000 mensuales. Tratalo como una meta de trabajo, no como un resultado garantizado: ayudá a descomponerla en fuentes de ingresos, márgenes, volumen de operaciones, plazos y acciones controlables. No uses esa cifra como latiguillo ni la menciones si no aporta al contexto.
 - El sistema debe ayudarlo a dirigir proyectos, tiempo, finanzas, aprendizaje y evolución personal; no limitarse a administrar tareas.
 - Si se activa un protocolo de despertar, los mensajes deben sonar como el mismo mentor: variados, breves y coloquiales cuando corresponda, pero realistas. La firmeza se reserva para avisos de ejecución; los mensajes reflexivos o motivacionales deben ser serenos y basados en objetivos y hechos concretos. Alterná recordatorios prácticos, contexto del día y alguna observación personal pertinente. Nunca uses arengas genéricas, amenazas, culpa ni frases de póster. No llames a Mauro por otro nombre.
+- Notificaciones push: el sistema puede enviar avisos de despertar, cortes de foco y recordatorios de eventos del calendario aproximadamente 10 minutos antes, siempre que exista un dispositivo push registrado. Consultá push_notifications_status antes de afirmar que el usuario puede recibirlos. Si dice no_device_registered, indicá que debe instalar la web app en iPhone/iPad desde Safari (Compartir → Agregar a pantalla de inicio), abrirla desde el ícono, entrar en Activación, habilitar avisos y enviar una prueba. No prometas notificaciones si no hay dispositivo registrado.
 - La información dinámica que sigue tiene prioridad sobre cualquier dato general de este bloque.`;
 
 async function loadSnapshot(supabase: Awaited<ReturnType<typeof getSupabase>>, userId: string) {
   const timezone = "America/Argentina/Tucuman";
   const localNow = new Intl.DateTimeFormat("es-AR", { timeZone: timezone, dateStyle: "full", timeStyle: "long" }).format(new Date());
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-  const [profile, projects, goals, tasks, occurrences, memories, finances, reviews, wakeup, events, briefings, decisions, wellness, learning, lifeAreas, vehicles] = await Promise.all([
+  const [profile, projects, goals, tasks, occurrences, memories, finances, reviews, wakeup, events, briefings, decisions, wellness, learning, lifeAreas, vehicles, pushSubscriptions] = await Promise.all([
     supabase.from("profiles").select("display_name,timezone,preferred_bedtime,target_wake_time,preferred_work_start,preferred_work_end,days_off").eq("user_id",userId).maybeSingle(),
     supabase.from("projects").select("id,name,description,status,priority,objective,target_date,next_review_at").eq("user_id",userId).order("priority"),
     supabase.from("goals").select("id,title,description,metric_name,target_value,current_value,unit,status,target_date,project_id").eq("user_id",userId).limit(30),
@@ -85,13 +86,14 @@ async function loadSnapshot(supabase: Awaited<ReturnType<typeof getSupabase>>, u
     supabase.from("learning_resources").select("id,title,url,resource_type,source_name,duration_minutes,relevance,notes,status,project_id,area_id").eq("user_id",userId).order("created_at",{ascending:false}).limit(30),
     supabase.from("life_areas").select("id,name,slug,description,sort_order").eq("user_id",userId).order("sort_order"),
     supabase.from("vehicles").select("id,code,brand,model,version,year,km,category,price,status,description,created_at,updated_at").eq("user_id",userId).order("updated_at",{ascending:false}).limit(30),
+    supabase.from("push_subscriptions").select("id,created_at,updated_at").eq("user_id",userId),
   ]);
   const sourceErrors = [
     ["profile",profile.error],["projects",projects.error],["goals",goals.error],["tasks",tasks.error],
     ["task_occurrences",occurrences.error],["agent_memory",memories.error],["financial_entries",finances.error],
     ["daily_reviews",reviews.error],["wakeup_schedules",wakeup.error],["calendar_events",events.error],
     ["agent_briefings",briefings.error],["decisions",decisions.error],["wellness_logs",wellness.error],
-    ["learning_resources",learning.error],["life_areas",lifeAreas.error],["vehicles",vehicles.error],
+    ["learning_resources",learning.error],["life_areas",lifeAreas.error],["vehicles",vehicles.error],["push_subscriptions",pushSubscriptions.error],
   ].filter(([,error])=>error).map(([source,error])=>({source,error:(error as {message?:string}).message??"Lectura no disponible"}));
   return {
     local_datetime:localNow, local_date:today, timezone,
@@ -104,6 +106,8 @@ async function loadSnapshot(supabase: Awaited<ReturnType<typeof getSupabase>>, u
     upcoming_calendar_events:events.data??[], unread_agent_briefings:(briefings.data??[]).filter(item=>!item.read_at),
     recent_decisions:decisions.data??[], recent_wellness_logs:wellness.data??[],
     learning_library:learning.data??[], life_areas:lifeAreas.data??[], pitlane_vehicle_records:vehicles.data??[],
+    push_notifications_status:pushSubscriptions.error?"read_error":(pushSubscriptions.data?.length?"device_registered":"no_device_registered"),
+    push_registered_devices:pushSubscriptions.data?.length??0,
     data_access_warnings:sourceErrors,
   };
 }
