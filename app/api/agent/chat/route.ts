@@ -125,11 +125,12 @@ const agentTools = [
   { type: "function", function: { name: "complete_task_occurrence", description: "Registrar una tarea diaria como cumplida solo cuando Mauro confirmó que la realizó.", parameters: { type: "object", properties: { occurrence_id:{type:"string"}, result:{type:"string"}, actual_minutes:{type:"integer"} }, required:["occurrence_id"], additionalProperties:false } } },
   { type: "function", function: { name: "save_daily_review", description: "Guardar la revisión diaria con hechos, pendientes, bloqueos y plan del día siguiente.", parameters: { type: "object", properties: { review_date:{type:"string"}, planned_summary:{type:"string"}, completed_summary:{type:"string"}, blockers:{type:"string"}, agent_assessment:{type:"string"}, tomorrow_plan:{type:"string"} }, required:["review_date","planned_summary","completed_summary","blockers","agent_assessment","tomorrow_plan"], additionalProperties:false } } },
   { type: "function", function: { name: "create_calendar_event", description: "Crear un bloque en el calendario interno de Mauro Personal OS, no en Google Calendar.", parameters: { type: "object", properties: { title: { type: "string" }, description: { type: "string" }, starts_at: { type: "string" }, ends_at: { type: "string" }, event_type: { type: "string", enum: ["commitment","focus_block","personal","review"] }, project_id: { type: "string" } }, required: ["title","starts_at","ends_at","event_type"], additionalProperties: false } } },
+  { type: "function", function: { name: "save_decision", description: "Registrar una decisión importante tomada explícitamente por Mauro y su fundamento.", parameters: { type: "object", properties: { title:{type:"string"}, decision:{type:"string"}, rationale:{type:"string"}, project_id:{type:"string"} }, required:["title","decision","rationale"], additionalProperties:false } } },
   { type: "function", function: { name: "save_memory", description: "Guardar un hecho o preferencia estable expresado por Mauro, sin suposiciones.", parameters: { type: "object", properties: { memory_type: { type: "string", enum: ["preference","fact","decision","goal","lesson","constraint"] }, content: { type: "string" }, importance: { type: "integer", minimum: 1, maximum: 5 } }, required: ["memory_type","content","importance"], additionalProperties: false } } },
   { type: "function", function: { name: "save_routine_preferences", description: "Guardar horarios que Mauro confirmó para dormir, levantarse y trabajar.", parameters: { type: "object", properties: { preferred_bedtime: { type: "string" }, target_wake_time: { type: "string" }, preferred_work_start: { type: "string" }, preferred_work_end: { type: "string" } }, required: [], additionalProperties: false } } }
 ];
 
-async function executeAgentTool(supabase: Awaited<ReturnType<typeof getSupabase>>, userId: string, name: string, rawArgs: string) {
+async function executeAgentTool(supabase: Awaited<ReturnType<typeof getSupabase>>, userId: string, threadId: string, name: string, rawArgs: string) {
   let a: Record<string, unknown>;
   try { a = JSON.parse(rawArgs) as Record<string, unknown>; } catch { return { ok: false, error: "Argumentos inválidos." }; }
   const s = (key: string) => typeof a[key] === "string" ? String(a[key]).trim() : "";
@@ -173,6 +174,11 @@ async function executeAgentTool(supabase: Awaited<ReturnType<typeof getSupabase>
     if(!s("title")||!Number.isFinite(Date.parse(start))||!Number.isFinite(Date.parse(end))||Date.parse(end)<=Date.parse(start)) return {ok:false,error:"Horario o título inválido."};
     const event=await supabase.from("calendar_events").insert({user_id:userId,title:s("title"),description:s("description"),starts_at:start,ends_at:end,event_type:s("event_type"),project_id:nullable("project_id")}).select("id,title,starts_at,ends_at").single();
     return event.error||!event.data?{ok:false,error:event.error?.message??"No se pudo crear el bloque."}:{ok:true,event:event.data};
+  }
+  if (name === "save_decision") {
+    if(!s("title")||!s("decision")) return {ok:false,error:"La decisión necesita título y contenido."};
+    const saved=await supabase.from("decisions").insert({user_id:userId,thread_id:threadId,title:s("title"),decision:s("decision"),rationale:s("rationale"),project_id:s("project_id")||null}).select("id,title,decided_at").single();
+    return saved.error?{ok:false,error:saved.error.message}:{ok:true,decision:saved.data};
   }
   if (name === "save_memory") {
     const existing=await supabase.from("agent_memory").select("id").eq("user_id",userId).eq("content",s("content")).limit(1).maybeSingle();
@@ -314,7 +320,7 @@ export async function POST(request: Request) {
       const toolName = call?.function?.name;
       const toolArgs = call?.function?.arguments;
       if (typeof toolName !== "string" || typeof toolArgs !== "string" || typeof call?.id !== "string") continue;
-      const toolResult = await executeAgentTool(supabase, user.id, toolName, toolArgs);
+      const toolResult = await executeAgentTool(supabase, user.id, threadId, toolName, toolArgs);
       modelMessages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(toolResult) });
     }
   }
