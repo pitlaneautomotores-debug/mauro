@@ -1,8 +1,24 @@
 "use client";
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { ArrowUp, LoaderCircle, Sparkles } from "lucide-react";
+import { ArrowUp, LoaderCircle, Mic, MicOff, Sparkles } from "lucide-react";
 
 type Message = { id: string; role: "user" | "assistant"; content: string; created_at: string };
+type SpeechResult = { isFinal: boolean; 0: { transcript: string } };
+type SpeechEvent = { resultIndex: number; results: ArrayLike<SpeechResult> };
+type SpeechRecognitionLike = {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((event: SpeechEvent) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+};
+type SpeechWindow = Window & {
+  SpeechRecognition?: new () => SpeechRecognitionLike;
+  webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+};
 
 export default function AgentChat() {
   const [threadId, setThreadId] = useState("");
@@ -10,8 +26,11 @@ export default function AgentChat() {
   const [draft, setDraft] = useState("");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [listening, setListening] = useState(false);
   const [error, setError] = useState("");
   const bottomRef = useRef<HTMLDivElement>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const draftBeforeDictation = useRef("");
 
   useEffect(() => {
     let active = true;
@@ -20,15 +39,57 @@ export default function AgentChat() {
       if (!response.ok) throw new Error(data.error || "No se pudo abrir el agente.");
       if (active) { setThreadId(data.thread.id); setMessages(data.messages ?? []); }
     }).catch(e => { if (active) setError(e.message); }).finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+    return () => { active = false; recognitionRef.current?.stop(); };
   }, []);
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [messages, sending]);
+
+  function toggleDictation() {
+    if (listening) {
+      recognitionRef.current?.stop();
+      return;
+    }
+    const speechWindow = window as SpeechWindow;
+    const SpeechRecognition = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      setError("Este navegador no ofrece dictado integrado. Podés usar el micrófono del teclado de Apple.");
+      return;
+    }
+    setError("");
+    const recognition = new SpeechRecognition();
+    recognition.lang = "es-AR";
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    draftBeforeDictation.current = draft.trim() ? draft.trim() + " " : "";
+    recognition.onresult = event => {
+      let finalText = "";
+      let interimText = "";
+      for (let index = event.resultIndex; index < event.results.length; index++) {
+        const result = event.results[index];
+        if (result.isFinal) finalText += result[0].transcript;
+        else interimText += result[0].transcript;
+      }
+      setDraft(draftBeforeDictation.current + finalText + (interimText ? " " + interimText : ""));
+    };
+    recognition.onerror = event => {
+      if (event.error !== "aborted" && event.error !== "no-speech") setError("No se pudo iniciar el dictado. Revisá el permiso del micrófono.");
+    };
+    recognition.onend = () => setListening(false);
+    recognitionRef.current = recognition;
+    try {
+      recognition.start();
+      setListening(true);
+    } catch {
+      setListening(false);
+      setError("No se pudo iniciar el dictado. Probá nuevamente.");
+    }
+  }
 
   async function send(event: FormEvent) {
     event.preventDefault();
     const content = draft.trim();
     if (!content || !threadId || sending) return;
+    recognitionRef.current?.stop();
     setDraft("");
     setError("");
     setSending(true);
@@ -67,9 +128,15 @@ export default function AgentChat() {
     </div>
     {error && <div className="agent-error">{error}</div>}
     <form className="agent-composer" onSubmit={send}>
-      <textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(e as unknown as FormEvent); } }} placeholder="Escribile al agente…" rows={2} disabled={loading || sending || !threadId}/>
-      <button type="submit" disabled={!draft.trim() || sending || loading || !threadId} aria-label="Enviar mensaje"><ArrowUp size={17}/></button>
+      <textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => {
+        if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(e as unknown as FormEvent); }
+        if (e.key === "Escape" && listening) recognitionRef.current?.stop();
+      }} placeholder="Escribile o dictale al agente…" rows={2} disabled={loading || sending || !threadId}/>
+      <button className={"agent-mic " + (listening ? "is-listening" : "")} type="button" onClick={toggleDictation} disabled={loading || sending} aria-label={listening ? "Detener dictado" : "Iniciar dictado"} title={listening ? "Detener dictado" : "Dictar en español"}>
+        {listening ? <MicOff size={19}/> : <Mic size={19}/>}
+      </button>
+      <button type="submit" disabled={!draft.trim() || sending || loading || !threadId} aria-label="Enviar mensaje" title="Enviar mensaje"><ArrowUp size={17}/></button>
     </form>
-    <div className="agent-chat-note">Las conversaciones se guardan en tu espacio personal.</div>
+    <div className="agent-chat-note">{listening ? "ESCUCHANDO · ESPAÑOL (ARGENTINA)" : "Dictado en español · Enter para enviar · Shift + Enter para nueva línea"}</div>
   </section>;
 }
