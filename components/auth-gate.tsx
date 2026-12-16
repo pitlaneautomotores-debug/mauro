@@ -8,6 +8,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
   const [unlocked, setUnlocked] = useState(false);
   const [mode, setMode] = useState<Mode>("signin");
   const [email, setEmail] = useState("");
+  const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -30,7 +31,8 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
     setBusy(true); setMessage("");
     try {
       if (mode === "signin") {
-        const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+        if (username.trim().toUpperCase() !== "ADMIN PITLANE") throw new Error("Usuario incorrecto.");
+        const { error } = await supabase.auth.signInWithPassword({ email: "pitlaneautomotores@gmail.com", password });
         if (error) throw error;
       } else if (mode === "signup") {
         const { data, error } = await supabase.auth.signUp({ email: email.trim(), password });
@@ -60,13 +62,14 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
     <h1>{title}</h1>
     <p>Acceso privado a tus proyectos, registros y conversaciones.</p>
     <form onSubmit={submit}>
-      {mode !== "update" && <input type="email" required autoFocus value={email} onChange={e => setEmail(e.target.value)} placeholder="Correo electrónico" autoComplete="email" />}
+      {mode === "signin" && <input type="text" required autoFocus value={username} onChange={e => setUsername(e.target.value)} placeholder="Usuario" autoComplete="username" />}
+      {(mode === "signup" || mode === "reset") && <input type="email" required autoFocus value={email} onChange={e => setEmail(e.target.value)} placeholder="Correo electrónico" autoComplete="email" />}
       {mode !== "reset" && <input type="password" required minLength={mode === "signin" ? 1 : 8} value={password} onChange={e => setPassword(e.target.value)} placeholder={mode === "update" ? "Nueva contraseña" : "Contraseña"} autoComplete={mode === "signin" ? "current-password" : "new-password"} />}
       <button className="primary" type="submit" disabled={busy}>{busy ? "Procesando…" : mode === "signin" ? "Ingresar" : mode === "signup" ? "Crear cuenta" : mode === "reset" ? "Enviar enlace" : "Guardar contraseña"}</button>
     </form>
     {message && <div className="auth-message">{message}</div>}
     <div className="auth-links">
-      {mode !== "signin" && <button onClick={() => {setMode("signin");setMessage("");}}>Volver a ingresar</button>}
+      {mode !== "signin" && <button onClick={() => {setMode("signin");setMessage("");setUsername("");}}>Volver a ingresar</button>}
       {mode === "signin" && <><button onClick={() => {setMode("reset");setMessage("");}}>Olvidé mi contraseña</button><button onClick={() => {setMode("signup");setMessage("");}}>Crear una cuenta</button></>}
     </div>
   </div></main>;
