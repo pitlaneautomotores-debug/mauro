@@ -15,13 +15,22 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    supabase.auth.getSession().then(({ data }) => {
-      if (active) { setUnlocked(Boolean(data.session)); setReady(true); }
-    });
+    const recoveryRequested = new URLSearchParams(window.location.search).get("recovery") === "1";
+    if (recoveryRequested) {
+      setMode("update");
+      setUnlocked(false);
+      setReady(true);
+    } else {
+      supabase.auth.getSession().then(({ data }) => {
+        if (active) { setUnlocked(Boolean(data.session)); setReady(true); }
+      });
+    }
     const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
       if (!active) return;
       if (event === "PASSWORD_RECOVERY") { setMode("update"); setUnlocked(false); }
-      else setUnlocked(Boolean(session));
+      else if (event === "INITIAL_SESSION" && new URLSearchParams(window.location.search).get("recovery") === "1") {
+        setMode("update"); setUnlocked(false);
+      } else setUnlocked(Boolean(session));
     });
     return () => { active = false; listener.subscription.unsubscribe(); };
   }, []);
@@ -39,7 +48,7 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
         if (error) throw error;
         if (!data.session) setMessage("Revisá tu correo para confirmar la cuenta. Después volvé e iniciá sesión.");
       } else if (mode === "reset") {
-        const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: window.location.origin });
+        const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), { redirectTo: `${window.location.origin}/auth/callback` });
         if (error) throw error;
         setMessage("Si el correo está registrado, vas a recibir un enlace para restablecer la contraseña.");
       } else {
