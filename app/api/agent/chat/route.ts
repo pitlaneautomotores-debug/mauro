@@ -275,8 +275,9 @@ export async function POST(request: Request) {
   }
 
   const snapshot = await loadSnapshot(supabase, user.id);
-  const apiKey = process.env.GROQ_API_KEY;
-  if (!apiKey) return NextResponse.json({ error: "Falta configurar GROQ_API_KEY en Vercel para habilitar el proveedor gratuito." }, { status: 503 });
+  if (!process.env.GROQ_API_KEY && !process.env.OPENROUTER_API_KEY) {
+    return NextResponse.json({ error: "No hay proveedores de IA configurados. Configurá GROQ_API_KEY u OPENROUTER_API_KEY en Vercel." }, { status: 503 });
+  }
 
   const modelMessages: Array<Record<string, unknown>> = [
     { role: "system", content: mentorInstructions
@@ -288,26 +289,62 @@ export async function POST(request: Request) {
 
   let reply = "";
   for (let step = 0; step < 5; step++) {
-    const gatewayResponse = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: "openai/gpt-oss-120b",
+    const providers: Array<{ name: string; url: string; key: string; model: string; reasoning: boolean }> = [];
+    if (process.env.GROQ_API_KEY) providers.push({
+      name: "Groq", url: "https://api.groq.com/openai/v1/chat/completions",
+      key: process.env.GROQ_API_KEY, model: "openai/gpt-oss-120b", reasoning: true,
+    });
+    if (process.env.OPENROUTER_API_KEY) providers.push({
+      name: "OpenRouter", url: "https://openrouter.ai/api/v1/chat/completions",
+      key: process.env.OPENROUTER_API_KEY, model: "openrouter/free", reasoning: false,
+    });
+
+    let result: any = null;
+    let lastProviderError = "No hay proveedores disponibles.";
+    let providerUsed = "";
+    for (const provider of providers) {
+      const payload: Record<string, unknown> = {
+        model: provider.model,
         messages: modelMessages,
         tools: agentTools,
         tool_choice: "auto",
-        reasoning_effort: "high",
         max_tokens: 4000,
-      }),
-      signal: AbortSignal.timeout(60000),
-    }).catch(() => null);
+      };
+      if (provider.reasoning) payload.reasoning_effort = "high";
+      const response = await fetch(provider.url, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + provider.key,
+          "Content-Type": "application/json",
+          ...(provider.name === "OpenRouter" ? { "HTTP-Referer": "https://mauro-personal.vercel.app", "X-Title": "Mauro Personal OS" } : {}),
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(60000),
+      }).catch((error) => {
+        lastProviderError = error instanceof Error ? error.message : "Error de conexión.";
+        return null;
+      });
 
-    if (!gatewayResponse) return NextResponse.json({ error: "No se pudo conectar con el servicio de IA. Tu mensaje quedó guardado; podés volver a enviarlo." }, { status: 502 });
-    const result = await gatewayResponse.json().catch(() => null);
-    if (!gatewayResponse.ok) {
-      const message = result?.error?.message ?? "El servicio de IA rechazó la solicitud.";
-      return NextResponse.json({ error: message }, { status: gatewayResponse.status });
+      if (!response) continue;
+      const data = await response.json().catch(() => null);
+      if (!response.ok) {
+        lastProviderError = data?.error?.message ?? `${provider.name} respondió con HTTP ${response.status}.`;
+        continue;
+      }
+      if (!data?.choices?.[0]?.message) {
+        lastProviderError = `${provider.name} no devolvió una respuesta compatible.`;
+        continue;
+      }
+      result = data;
+      providerUsed = provider.name;
+      break;
     }
+
+    if (!result) {
+      console.error("All AI providers failed:", lastProviderError);
+      return NextResponse.json({ error: "Los proveedores de IA no están disponibles o alcanzaron sus límites. Tu mensaje quedó guardado; podés volver a intentarlo." }, { status: 503 });
+    }
+    console.info("AI provider used:", providerUsed);
     const assistantMessage = result?.choices?.[0]?.message;
     if (!assistantMessage) return NextResponse.json({ error: "El modelo no devolvió una respuesta válida." }, { status: 502 });
     const toolCalls = Array.isArray(assistantMessage.tool_calls) ? assistantMessage.tool_calls : [];
