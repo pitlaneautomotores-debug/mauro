@@ -20,7 +20,7 @@ export default function ActivationCenter() {
   const [time,setTime] = useState("07:00");
   const [interval,setInterval] = useState(15);
   const [count,setCount] = useState(3);
-  const [enabled,setEnabled] = useState(false);
+  const [enabled,setEnabled] = useState(false);\n  const [focusEnabled,setFocusEnabled] = useState(false);\n  const [focusTimeOne,setFocusTimeOne] = useState("10:00");\n  const [focusTimeTwo,setFocusTimeTwo] = useState("16:00");
   const [loading,setLoading] = useState(true);
   const [busy,setBusy] = useState(false);
   const [permission,setPermission] = useState<NotificationPermission>("default");
@@ -33,10 +33,10 @@ export default function ActivationCenter() {
     supabase.auth.getUser().then(async ({data}) => {
       if (!data.user) { if(active){setError("Iniciá sesión para configurar tus avisos.");setLoading(false);} return; }
       const uid = data.user.id;
-      const {data:row} = await supabase.from("wakeup_schedules").select("id,enabled,wake_time,repeat_interval_minutes,repeat_count,last_confirmed_date").eq("user_id",uid).maybeSingle();
+      const {data:row} = await supabase.from("wakeup_schedules").select("id,enabled,wake_time,repeat_interval_minutes,repeat_count,last_confirmed_date,focus_enabled,focus_times").eq("user_id",uid).maybeSingle();
       if (!active) return;
       setUserId(uid);
-      if (row) { setTime(String(row.wake_time).slice(0,5));setInterval(row.repeat_interval_minutes);setCount(row.repeat_count);setEnabled(row.enabled); }
+      if (row) { setTime(String(row.wake_time).slice(0,5));setInterval(row.repeat_interval_minutes);setCount(row.repeat_count);setEnabled(row.enabled);setFocusEnabled(row.focus_enabled);if(row.focus_times?.[0])setFocusTimeOne(String(row.focus_times[0]).slice(0,5));if(row.focus_times?.[1])setFocusTimeTwo(String(row.focus_times[1]).slice(0,5)); }
       setLoading(false);
     });
     return () => { active = false; };
@@ -64,7 +64,7 @@ export default function ActivationCenter() {
       if (saveError) throw saveError;
       const {error:scheduleError} = await supabase.from("wakeup_schedules").upsert({
         user_id:userId,enabled:true,wake_time:time+":00",timezone:TIMEZONE,weekdays:[1,2,3,4,5,6,7],
-        repeat_interval_minutes:interval,repeat_count:count,updated_at:new Date().toISOString()
+        repeat_interval_minutes:interval,repeat_count:count,focus_enabled:focusEnabled,focus_times:[focusTimeOne+":00",focusTimeTwo+":00"],updated_at:new Date().toISOString()
       },{onConflict:"user_id"});
       if (scheduleError) throw scheduleError;
       setEnabled(true);setMessage("Avisos activados. Se enviarán según el horario y la repetición configurados.");
@@ -91,8 +91,8 @@ export default function ActivationCenter() {
 
   async function disable() {
     setBusy(true);
-    const {error:disableError} = await supabase.from("wakeup_schedules").update({enabled:false,updated_at:new Date().toISOString()}).eq("user_id",userId);
-    if (disableError) setError(disableError.message); else {setEnabled(false);setMessage("Avisos pausados.");}
+    const {error:disableError} = await supabase.from("wakeup_schedules").update({enabled:false,focus_enabled:false,updated_at:new Date().toISOString()}).eq("user_id",userId);
+    if (disableError) setError(disableError.message); else {setEnabled(false);setFocusEnabled(false);setMessage("Avisos pausados.");}
     setBusy(false);
   }
 
@@ -106,13 +106,23 @@ export default function ActivationCenter() {
       <div className="activation-points"><div><ShieldCheck size={15}/> Mensajes asociados a tu cuenta</div><div><Clock3 size={15}/> Horario local de Tucumán</div><div><Moon size={15}/> Se detienen al confirmar que ya estás arriba</div></div>
     </section>
     <section className="panel">
-      <div className="panel-head"><div className="panel-title">Despertar y activación</div><span className={"tag "+(enabled?"tag-live":"")}>{enabled?"ACTIVO":"PAUSADO"}</span></div>
+      <div className="panel-head"><div className="panel-title">Despertar y activación</div><span className={"tag "+((enabled||focusEnabled)?"tag-live":"")}>{(enabled||focusEnabled)?"ACTIVO":"PAUSADO"}</span></div>
       <div className="activation-form">
         <label>Hora de inicio<input type="time" value={time} onChange={e=>setTime(e.target.value)}/></label>
         <label>Intervalo entre avisos<select value={interval} onChange={e=>setInterval(Number(e.target.value))}><option value={15}>Cada 15 minutos</option><option value={20}>Cada 20 minutos</option><option value={30}>Cada 30 minutos</option></select></label>
         <label>Repeticiones después del primer aviso<select value={count} onChange={e=>setCount(Number(e.target.value))}>{[0,1,2,3,4,5].map(n=><option value={n} key={n}>{n}</option>)}</select></label>
       </div>
-      <div className="activation-summary">Primer aviso {time}. Después, {count} recordatorios cada {interval} minutos. Zona horaria: Argentina/Tucumán.</div>
+      <div className="activation-focus">
+        <div className="activation-focus-head">
+          <div><div className="panel-title">Ponerme pillo durante el día</div><div className="small-muted">Cortes de foco y revisión de prioridades, con contexto de tus pendientes.</div></div>
+          <input aria-label="Activar avisos de foco" type="checkbox" checked={focusEnabled} onChange={e=>setFocusEnabled(e.target.checked)}/>
+        </div>
+        {focusEnabled&&<div className="activation-form activation-focus-times">
+          <label>Chequeo de foco<input type="time" value={focusTimeOne} onChange={e=>setFocusTimeOne(e.target.value)}/></label>
+          <label>Revisión de tarde<input type="time" value={focusTimeTwo} onChange={e=>setFocusTimeTwo(e.target.value)}/></label>
+        </div>}
+      </div>
+      <div className="activation-summary">Despertar: primer aviso {time}; después, {count} recordatorios cada {interval} minutos. {focusEnabled?("Además, dos cortes de foco a las "+focusTimeOne+" y "+focusTimeTwo+". "):""}Zona horaria: Argentina/Tucumán.</div>
       <div className="activation-actions">
         {!enabled ? <button className="primary" onClick={enable} disabled={busy || !userId}>{busy?"Activando…":"Activar notificaciones"}</button> : <><button className="primary" onClick={saveSettings} disabled={busy}>{busy?"Guardando…":"Guardar cambios"}</button><button className="secondary" onClick={disable} disabled={busy}>Pausar</button></>}
         {enabled && <button className="secondary" onClick={confirmWake} disabled={busy}><CheckCircle2 size={14}/> Ya estoy arriba</button>}
