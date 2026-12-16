@@ -209,6 +209,7 @@ export async function POST(request: Request) {
   const supabase = await getSupabase();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "No autenticado." }, { status: 401 });
+  await ensureInitialContext(supabase,user.id);
 
   const body = await request.json().catch(() => null) as { threadId?: string; content?: string } | null;
   const content = body?.content?.trim();
@@ -242,33 +243,53 @@ export async function POST(request: Request) {
   const apiKey = process.env.AI_GATEWAY_API_KEY;
   if (!apiKey) return NextResponse.json({ error: "Falta configurar AI_GATEWAY_API_KEY en Vercel." }, { status: 503 });
 
-  const gatewayResponse = await fetch("https://ai-gateway.vercel.sh/v1/chat/completions", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: "google/gemini-3-flash",
-      messages: [
-        { role: "system", content: mentorInstructions + "\n\nESTADO ACTUAL REGISTRADO EN MAURO PERSONAL OS (JSON; puede estar incompleto):\n" + JSON.stringify(snapshot) },
-        ...(priorMessages ?? []).map((message) => ({ role: message.role, content: message.content })),
-        { role: "user", content },
-      ],
-      temperature: 0.65,
-      max_tokens: 1200,
-    }),
-    signal: AbortSignal.timeout(60000),
-  }).catch(() => null);
+  const modelMessages: Array<Record<string, unknown>> = [
+    { role: "system", content: mentorInstructions
+      + "\n\nACUERDO OPERATIVO: Sos responsable de convertir los objetivos de Mauro en un sistema de ejecución. Organizá su día y su semana considerando descanso, compromisos, prioridades y tiempo disponible. No llenes el calendario por llenar. Diferenciá lo que podés ejecutar con herramientas, lo que debe ejecutar Mauro y las decisiones importantes que requieren su aprobación. Mauro conserva las decisiones importantes. Usá las herramientas para crear tareas concretas, bloques del calendario interno, memorias y horarios confirmados. No digas que registraste algo si la herramienta no confirmó éxito. No inventes horarios de sueño: preguntá y guardá solo los que Mauro confirme. El calendario interno todavía no está sincronizado con Google Calendar externo.\n\nCONTEXTO DINÁMICO ACTUAL:\n"
+      + JSON.stringify(snapshot) },
+    ...(priorMessages ?? []).map((message) => ({ role: message.role, content: message.content })),
+    { role: "user", content },
+  ];
 
-  if (!gatewayResponse) return NextResponse.json({ error: "No se pudo conectar con el servicio de IA. Tu mensaje quedó guardado; podés volver a enviarlo." }, { status: 502 });
-  const result = await gatewayResponse.json().catch(() => null);
-  if (!gatewayResponse.ok) {
-    const message = result?.error?.message ?? "El servicio de IA rechazó la solicitud.";
-    return NextResponse.json({ error: message }, { status: gatewayResponse.status });
-  }
-  const reply = result?.choices?.[0]?.message?.content;
-  if (typeof reply !== "string" || !reply.trim()) {
-    return NextResponse.json({ error: "El modelo no devolvió una respuesta válida." }, { status: 502 });
-  }
+  let reply = "";
+  for (let step = 0; step < 5; step++) {
+    const gatewayResponse = await fetch("https://ai-gateway.vercel.sh/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + apiKey, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "google/gemini-3-flash",
+        messages: modelMessages,
+        tools: agentTools,
+        tool_choice: "auto",
+        temperature: 0.55,
+        max_tokens: 1800,
+      }),
+      signal: AbortSignal.timeout(60000),
+    }).catch(() => null);
 
+    if (!gatewayResponse) return NextResponse.json({ error: "No se pudo conectar con el servicio de IA. Tu mensaje quedó guardado; podés volver a enviarlo." }, { status: 502 });
+    const result = await gatewayResponse.json().catch(() => null);
+    if (!gatewayResponse.ok) {
+      const message = result?.error?.message ?? "El servicio de IA rechazó la solicitud.";
+      return NextResponse.json({ error: message }, { status: gatewayResponse.status });
+    }
+    const assistantMessage = result?.choices?.[0]?.message;
+    if (!assistantMessage) return NextResponse.json({ error: "El modelo no devolvió una respuesta válida." }, { status: 502 });
+    const toolCalls = Array.isArray(assistantMessage.tool_calls) ? assistantMessage.tool_calls : [];
+    if (toolCalls.length === 0) {
+      reply = typeof assistantMessage.content === "string" ? assistantMessage.content.trim() : "";
+      break;
+    }
+    modelMessages.push({ role: "assistant", content: assistantMessage.content ?? null, tool_calls: toolCalls });
+    for (const call of toolCalls) {
+      const toolName = call?.function?.name;
+      const toolArgs = call?.function?.arguments;
+      if (typeof toolName !== "string" || typeof toolArgs !== "string" || typeof call?.id !== "string") continue;
+      const toolResult = await executeAgentTool(supabase, user.id, toolName, toolArgs);
+      modelMessages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(toolResult) });
+    }
+  }
+  if (!reply) return NextResponse.json({ error: "El tutor no pudo completar la respuesta. Volvé a intentarlo." }, { status: 502 });
   const savedAssistantMessage = await supabase.from("conversation_messages")
     .insert({ user_id: user.id, thread_id: threadId, role: "assistant", content: reply.trim() })
     .select("id,role,content,created_at")
